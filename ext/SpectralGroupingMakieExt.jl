@@ -4,6 +4,43 @@ import Makie
 import SpectralGrouping as SG
 
 const SPECTRUM_COLORS = (:steelblue, :darkorange, :seagreen, :mediumpurple, :firebrick)
+const CURVE_STYLE_KEYS = (:geometry, :color, :alpha, :linewidth, :linestyle, :marker,
+                          :markersize, :errorbars, :errorbar_style, :label)
+const ERRORBAR_STYLE_KEYS = (:color, :alpha, :linewidth, :whiskerwidth, :linecap)
+
+_observation_color(color, i) =
+    isnothing(color) ? SPECTRUM_COLORS[mod1(i, length(SPECTRUM_COLORS))] : color
+
+function _check_style_keys(style, allowed, name)
+    for key in keys(style)
+        key in allowed || throw(ArgumentError("unknown key $key in $name"))
+    end
+end
+
+function _check_style(style, name)
+    _check_style_keys(style, CURVE_STYLE_KEYS, name)
+    geometry = get(style, :geometry, :histogram)
+    geometry isa Symbol && geometry in (:histogram, :points, :line) ||
+        throw(ArgumentError("$(name).geometry must be :histogram, :points, or :line"))
+    get(style, :errorbars, true) isa Bool ||
+        throw(ArgumentError("$(name).errorbars must be true or false"))
+    bars = get(style, :errorbar_style, (;))
+    bars isa NamedTuple || throw(ArgumentError("$(name).errorbar_style must be a named tuple"))
+    _check_style_keys(bars, ERRORBAR_STYLE_KEYS, "$name.errorbar_style")
+end
+
+function _style_overrides(style, n, name)
+    if style isa NamedTuple
+        _check_style(style, name)
+        return fill(style, n)
+    end
+    style isa Union{Tuple,AbstractVector} && length(style) == n && all(s -> s isa NamedTuple, style) ||
+        throw(ArgumentError("$name requires a named tuple or one named tuple per displayed data curve ($n)"))
+    for overrides in style
+        _check_style(overrides, name)
+    end
+    return collect(style)
+end
 
 function _plotscale(scale)
     scale === :linear && return identity
@@ -42,7 +79,7 @@ function _visible(curve, xscale, yscale)
     return good
 end
 
-function _curve_steps(curve, valid)
+function _curve_path(curve, valid, geometry)
     x, y = Float64[], Float64[]
     grid = curve.grid
     previous = 0
@@ -53,32 +90,43 @@ function _curve_steps(curve, valid)
             push!(x, NaN)
             push!(y, NaN)
         end
-        append!(x, (grid.low[i], grid.high[i]))
-        append!(y, (curve.y[i], curve.y[i]))
+        if geometry == :line
+            push!(x, grid.low[i] / 2 + grid.high[i] / 2)
+            push!(y, curve.y[i])
+        else
+            append!(x, (grid.low[i], grid.high[i]))
+            append!(y, (curve.y[i], curve.y[i]))
+        end
         previous = i
     end
     return x, y
 end
 
-function _draw_curve!(ax, curve, color; width, marker, errors, model = false)
+function _draw_curve!(ax, curve, style; default_label = curve.label)
     xscale, yscale = ax.xscale[], ax.yscale[]
     valid = _visible(curve, xscale, yscale)
     artists = Any[]
-    if any(valid)
-        x, y = _curve_steps(curve, valid)
-        push!(artists, Makie.lines!(ax, x, y; color, linewidth = width,
-                                   linestyle = model ? :dash : :solid,
-                                   label = model ? curve.label * " model" : curve.label))
-        center = curve.grid.low ./ 2 .+ curve.grid.high ./ 2
-        if marker > 0
-            push!(artists, Makie.scatter!(ax, center[valid], curve.y[valid]; color, markersize = marker))
-        end
-        if errors && !isnothing(curve.error)
-            keep = valid .& isfinite.(curve.error)
-            _logscale(yscale) && (keep .&= curve.y .- curve.error .> 0)
-            if any(keep)
-                push!(artists, Makie.errorbars!(ax, center[keep], curve.y[keep], curve.error[keep]; color))
-            end
+    any(valid) || return artists
+    (; geometry, color, alpha, linewidth, linestyle, marker, markersize, errorbars, errorbar_style) = style
+    label = something(style.label, default_label)
+    if geometry != :points
+        x, y = _curve_path(curve, valid, geometry)
+        push!(artists, Makie.lines!(ax, x, y; color, alpha, linewidth, linestyle, label))
+    end
+    center = curve.grid.low ./ 2 .+ curve.grid.high ./ 2
+    if geometry == :points || markersize > 0
+        size = geometry == :points && markersize == 0 ? 6 : markersize
+        attrs = (; color, alpha, markersize = size)
+        isnothing(marker) || (attrs = merge(attrs, (; marker)))
+        geometry == :points && (attrs = merge(attrs, (; label)))
+        push!(artists, Makie.scatter!(ax, center[valid], curve.y[valid]; attrs...))
+    end
+    if errorbars && !isnothing(curve.error)
+        keep = valid .& isfinite.(curve.error)
+        _logscale(yscale) && (keep .&= curve.y .- curve.error .> 0)
+        if any(keep)
+            attrs = merge((; color), errorbar_style)
+            push!(artists, Makie.errorbars!(ax, center[keep], curve.y[keep], curve.error[keep]; attrs...))
         end
     end
     return artists
@@ -107,8 +155,17 @@ end
 
 function SG._render_plot(
     plot::SG.SpectrumPlot; figure, axes, xscale, yscale, color, linewidth,
-    markersize, errorbars, legend,
+    markersize, errorbars, legend, data_style = (;), model_style = (;),
 )
+    n = length(plot.data)
+    data_overrides = _style_overrides(data_style, n, :data_style)
+    model_overrides = _style_overrides(model_style, n, :model_style)
+    defaults = (; geometry = :histogram, color, alpha = 1.0, linewidth, linestyle = :solid,
+                marker = nothing, markersize, errorbars, errorbar_style = (;), label = nothing)
+    data_styles = [merge(defaults, (; color = _observation_color(color, i)), overrides)
+                   for (i, overrides) in enumerate(data_overrides)]
+    model_defaults = merge(defaults, (; linestyle = :dash, markersize = 0, errorbars = false))
+
     has_residual = !isempty(plot.residuals)
     fig, top, lower = _axes(figure, axes, has_residual, xscale, yscale)
     if !isnothing(axes) && !isnothing(xscale)
@@ -130,21 +187,23 @@ function SG._render_plot(
         end
     end
 
-    observation_colors = [isnothing(color) ? SPECTRUM_COLORS[mod1(i, length(SPECTRUM_COLORS))] : color
-                          for i in eachindex(plot.data)]
-    data_artists = [_draw_curve!(top, curve, observation_colors[i]; width = linewidth,
-                                 marker = markersize, errors = errorbars)
-                    for (i, curve) in enumerate(plot.data)]
-    model_artists = [_draw_curve!(top, curve, observation_colors[i]; width = linewidth,
-                                  marker = 0, errors = false, model = true)
-                     for (i, curve) in enumerate(plot.model)]
-    residual_colors = length(plot.residuals) <= length(observation_colors) ? observation_colors :
-        [isnothing(color) ? SPECTRUM_COLORS[mod1(i, length(SPECTRUM_COLORS))] : color
-         for i in eachindex(plot.residuals)]
-    residual_artists = [_draw_curve!(lower, curve, residual_colors[i];
-                                     width = linewidth, marker = markersize, errors = errorbars)
-                        for (i, curve) in enumerate(plot.residuals)]
-    legend && any(artists -> !isempty(artists), data_artists) && Makie.axislegend(top)
+    data_artists = [_draw_curve!(top, curve, style) for (curve, style) in zip(plot.data, data_styles)]
+    model_artists = [
+        _draw_curve!(top, curve,
+                     merge(model_defaults, (; color = data_styles[i].color), model_overrides[i]);
+                     default_label = curve.label * " model")
+        for (curve, i) in zip(plot.model, plot.model_data_indices)
+    ]
+    residual_artists = map(enumerate(plot.residuals)) do (i, curve)
+        overrides = if length(plot.residuals) == n
+            style = data_styles[i]
+            (; style.color, style.errorbars, style.errorbar_style)
+        else
+            (; color = _observation_color(color, i))
+        end
+        _draw_curve!(lower, curve, merge(defaults, overrides))
+    end
+    legend && (any(!isempty, data_artists) || any(!isempty, model_artists)) && Makie.axislegend(top)
     return (; figure = fig, axes = (; data = top, residual = lower), curves = plot,
             artists = (; data = data_artists, model = model_artists, residual = residual_artists))
 end

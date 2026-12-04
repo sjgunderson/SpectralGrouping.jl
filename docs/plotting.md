@@ -256,10 +256,56 @@ per_order = plot_fit(result; index = 1, combine = :none, res = 1, rebin = 1,
 
 ## Styling and export
 
-Use `color`, `linewidth`, `markersize`, `errorbars`, and `legend` on each
-rendering call. The returned `artists.data`, `artists.model`, and
-`artists.residual` hold separate collections of editable CairoMakie
-plots. Each collection contains one vector of artists per curve.
+Set `data_style` and `model_style` independently on `plot_data`,
+`plot_counts`, `plot_fit`, and `plot_unfold`. Each accepts a named tuple for
+the whole layer, or a tuple or vector with one named tuple per displayed data
+curve in order. For `combine=:none` that is the observation order. A pooled
+curve takes one style. A model inherits its observation's color unless
+`model_style` supplies one. Layer styles override the corresponding
+`color`, `linewidth`, `markersize`, and `errorbars` defaults for that layer.
+
+| Style key | Effect |
+|---|---|
+| `geometry` | `:histogram` draws steps at bin edges, `:points` draws markers at bin centers, and `:line` connects centers across contiguous valid bins. |
+| `color`, `alpha` | Set the curve color and opacity. |
+| `linewidth`, `linestyle` | Set the width and dash pattern for histograms and lines. Models default to dashed lines. |
+| `marker`, `markersize` | Set the marker shape and size. A positive size overlays markers on a histogram or line. Points default to size 6 when the size is zero. |
+| `errorbars` | Set `true` or `false` to show or hide available uncertainties. |
+| `errorbar_style` | Set `color`, `alpha`, `linewidth`, `whiskerwidth`, or `linecap` for the error bars. They use the curve color by default. An `alpha` of 0.3 gives the bars 30% opacity with an opaque color. |
+| `label` | Set the entry text when `legend=true`. |
+
+For a fit with one data curve, plot markers and faint error bars with a
+separately styled folded model.
+
+```julia
+styled = plot_fit(
+    result; index = 1, combine = :sum, legend = true,
+    data_style = (geometry = :points, marker = :circle, markersize = 5,
+                  color = :black, label = "Observed counts",
+                  errorbar_style = (color = :gray, alpha = 0.3,
+                                    linewidth = 1, whiskerwidth = 4)),
+    model_style = (geometry = :histogram, color = :red, linestyle = :dash,
+                   linewidth = 2, label = "Folded model"),
+)
+```
+
+For three PN observations, assign colors and legend labels in a single call.
+
+```julia
+pn_flux = plot_unfold(
+    jointpn; combine = :none, legend = true,
+    data_style = [
+        (color = :black, label = "PN observation 1"),
+        (color = :red,   label = "PN observation 2"),
+        (color = :blue,  label = "PN observation 3"),
+    ],
+)
+```
+
+When there is one residual curve per displayed data curve, it inherits that
+data curve's color and error-bar settings. The returned `artists.data`,
+`artists.model`, and `artists.residual` hold separate collections of editable
+CairoMakie plots, with one vector of artists per curve.
 
 ```julia
 for collection in (pmeg.artists.model, pheg.artists.model), group in collection, line in group

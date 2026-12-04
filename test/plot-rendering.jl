@@ -17,8 +17,10 @@ using CairoMakie: Axis, Figure, save
     @test a.axes.residual.ylabel[] == "Residual (σ)"
     extension = Base.get_extension(SpectralGrouping, :SpectralGroupingMakieExt)
     curve = only(a.curves.data)
-    steps, _ = extension._curve_steps(curve, curve.valid)
+    steps, _ = extension._curve_path(curve, curve.valid, :histogram)
     @test count(isnan, steps) == 1
+    centers, _ = extension._curve_path(curve, curve.valid, :line)
+    @test isequal(centers, [1.5, 2.5, NaN, 4.5])
     automatic = plot_counts(data; model = source, res = 1, xscale = :log)
     @test automatic.axes.data.xscale[] === log10
     @test !automatic.axes.data.xlabelvisible[]
@@ -27,6 +29,61 @@ using CairoMakie: Axis, Figure, save
         save(path, figure)
         @test filesize(path) > 0
     end
+end
+
+@testset "Independent curve and error-bar styles" begin
+    a = dataset(spectrum(1:3, [8, 12, 15]); low = [1.0, 2, 4])
+    b = dataset(spectrum(1:3, [9, 14, 16]); low = [1.0, 2, 4])
+    joint = combine_datasets(match_dataset_grids(a, b))
+    source = GridTestSource(SF.FitParam(1.0))
+    cfg = SF.FittingConfig(SF.FittingProblem(source => joint); stat = grid_statistic(joint))
+    fit = SF.finalize_result(cfg, [1.0], nothing)
+    makie = Base.get_extension(SpectralGrouping, :SpectralGroupingMakieExt).Makie
+    styles = [
+        (geometry = :points, marker = :diamond, color = :black, label = "First PN exposure",
+         errorbar_style = (color = :red, alpha = 0.25, linewidth = 2, whiskerwidth = 6)),
+        (geometry = :line, color = :blue, label = "Second PN exposure", errorbars = false),
+    ]
+    model_styles = ((color = :green, linestyle = :dot, label = "First folded model"), (;))
+    p = plot_fit(fit; combine = :none, color = :orange, errorbars = true, legend = true,
+                 data_style = styles, model_style = model_styles)
+    points, bars = p.artists.data[1]
+    @test points isa makie.Scatter
+    @test points.label[] == "First PN exposure"
+    @test points.markersize[] == 6
+    @test makie.to_color(points.color[]) == makie.to_color(:black)
+    @test points.alpha[] == 1.0
+    @test bars isa makie.Errorbars
+    @test makie.to_color(bars.color[]) == makie.to_color(:red)
+    @test bars.alpha[] == 0.25
+    @test bars.linewidth[] == 2
+    @test bars.whiskerwidth[] == 6
+    @test [bar[1] for bar in bars.val_low_high[]] == [1.5, 2.5, 4.5]
+    @test only(p.artists.data[2]) isa makie.Lines
+    @test only(p.artists.data[2]).label[] == "Second PN exposure"
+    @test only(p.artists.model[1]).label[] == "First folded model"
+    @test only(p.artists.model[1]).linestyle[] == :dot
+    @test makie.to_color(only(p.artists.model[1]).color[]) == makie.to_color(:green)
+    @test makie.to_color(only(p.artists.model[2]).color[]) == makie.to_color(:blue)
+    @test p.curves.model_data_indices == [1, 2]
+
+    curves = p.curves
+    subset = SpectrumPlot(curves.data, curves.model[2:2], curves.residuals, curves.xlabel,
+                          curves.ylabel, curves.residual_label, curves.residual_baseline, [2])
+    rendered = SpectralGrouping._render_plot(
+        subset; figure = nothing, axes = nothing, xscale = nothing, yscale = nothing,
+        color = nothing, linewidth = 1.5, markersize = 0, errorbars = false, legend = false,
+        data_style = styles, model_style = model_styles,
+    )
+    @test makie.to_color(only(only(rendered.artists.model)).color[]) == makie.to_color(:blue)
+
+    pooled = plot_unfold(joint; combine = :sum, errorbars = false,
+                         data_style = (color = :black, errorbars = true,
+                                       errorbar_style = (alpha = 0.25,)))
+    @test last(only(pooled.artists.data)).alpha[] == 0.25
+    @test_throws ArgumentError plot_data(joint; combine = :sum, data_style = styles)
+    @test_throws ArgumentError plot_data(a; data_style = (geometry = :unknown,))
+    @test_throws ArgumentError plot_data(a; data_style = (errorbar_style = (opacity = 0.2,),))
 end
 
 @testset "Log scales on axes supplied by the caller" begin

@@ -19,7 +19,12 @@ struct SpectrumPlot
     ylabel::String
     residual_label::String
     residual_baseline::Float64
+    model_data_indices::Vector{Int}
 end
+
+SpectrumPlot(data, model, residuals, xlabel, ylabel, residual_label, residual_baseline) =
+    SpectrumPlot(data, model, residuals, xlabel, ylabel, residual_label, residual_baseline,
+                 collect(eachindex(model)))
 
 const KEV_TO_ERG = 1.602176634e-9
 
@@ -441,6 +446,7 @@ function plot_curves(
     opts = (; kind, xaxis, normalization, combine, background, show_model, flux_unit,
             power, power_scale, scale = Float64(scale), offset = Float64(offset))
     curves, models, residuals = PlotCurve[], PlotCurve[], PlotCurve[]
+    model_data_indices = Int[]
     if res != 0 && mod1(res, 3) != 3 && statistic == :wstat &&
             all(m -> isnothing(m.background), Iterators.flatten(residual_groups))
         throw(ArgumentError("W-stat residuals require measured off-region counts"))
@@ -451,7 +457,10 @@ function plot_curves(
         if !isnothing(folded)
             displayed = unfolding && model_display == :source ?
                 _source_plot_curve(inputs.source, curve, opts) : folded
-            isnothing(displayed) || push!(models, displayed)
+            if !isnothing(displayed)
+                push!(models, displayed)
+                push!(model_data_indices, length(curves))
+            end
         end
         if res in 1:3
             append!(residuals, [_residual_curve([member], [fit_member], xaxis, res, statistic, background)
@@ -462,7 +471,8 @@ function plot_curves(
     end
     xlabel, ylabel, residual_label = _plot_labels(opts, statistic, res, any(c -> c.fractional, residuals))
     baseline = res > 0 && mod1(res, 3) == 3 ? 1.0 : 0.0
-    return SpectrumPlot(curves, models, residuals, xlabel, ylabel, residual_label, baseline)
+    return SpectrumPlot(curves, models, residuals, xlabel, ylabel, residual_label, baseline,
+                        model_data_indices)
 end
 
 function _render_plot(plot; kwargs...)
@@ -472,10 +482,12 @@ end
 function _plot(
     input, kind; figure = nothing, axes = nothing, xscale = nothing, yscale = nothing,
     color = nothing, linewidth = 1.5, markersize = 0, errorbars::Bool = true, legend::Bool = false,
+    data_style = (;), model_style = (;),
     kwargs...,
 )
     plot = plot_curves(input; kind, kwargs...)
-    return _render_plot(plot; figure, axes, xscale, yscale, color, linewidth, markersize, errorbars, legend)
+    return _render_plot(plot; figure, axes, xscale, yscale, color, linewidth, markersize, errorbars,
+                        legend, data_style, model_style)
 end
 
 """Render a rate-density spectrum or a caller-selected count normalization."""
