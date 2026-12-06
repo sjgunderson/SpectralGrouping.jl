@@ -7,9 +7,9 @@ Use the `TOTAL` source spectrum and the `BKG` background spectrum. For
 example, the public TW Hya sample uses `SBSPEC` and `BGSPEC` for these
 roles. Its `SRSPEC` is marked `NET` and already has the background subtracted.
 
-In the Julia project used by the notebook, load the checkout containing this
-change with `import Pkg; Pkg.develop(path="/path/to/SpectralGrouping.jl")` and
-restart the kernel.
+Start with freshly loaded spectra. If the detector energies are descending,
+call `restore_detector_bounds!` to copy both RMF EBOUNDS before the energy
+selection. [Grouping and detector bounds](grouping.md#select-the-channels)
 
 Keep `rgs_source_phas` and `rgs_background_phas` in the same order as `rgslist`.
 Apply energy masks either before or after attaching the channel scalings.
@@ -24,6 +24,7 @@ rgs_scaled = [
     for (d, s, b) in zip(rgslist, rgs_source_phas, rgs_background_phas)
 ]
 for d in rgs_scaled
+    SG.restore_detector_bounds!(d)
     SF.mask_energies!(d, 0.25, 3)
 end
 matchedrgs = SG.match_dataset_grids(rgs_scaled)
@@ -53,7 +54,7 @@ An active channel with invalid scales or bad background quality raises an
 error when preparing the fit or a background-subtracted plot. Mask the
 affected source channel and rebuild the joint dataset.
 
-To inspect the first few channels in the prepared data:
+Inspect the first few channels in the prepared data.
 
 ```julia
 m = first(jointrgs.members)
@@ -88,11 +89,12 @@ jointrgs = SG.combine_datasets(matchedrgs; mode=:joint, groupings=plansrgs)
 ```
 
 `SG.plot_data(jointrgs; combine=:exposure, xaxis=:wavelength)` projects the
-selected channels onto the shared detector lattice and groups it by five.
-This includes target bins in intervals masked by the reference. Use
-`rebin=N` to choose a different display width.
+selected channels onto the reference detector grid and uses a display width of
+five because all the fit plans request that width. Other observations can fill
+masked reference intervals when the target grid has bins there. Use `rebin=N`
+to choose a different display width.
 
-For an individual spectrum, `SG.group_width(rgs1spec_scaled, 5)` returns
+For an individual spectrum, `SG.group_width(first(rgs_scaled), 5)` returns
 a fresh calibrated spectrum with the grouping applied. It can be plotted
 directly or passed to `match_dataset_grids` for fitting.
 

@@ -1,5 +1,18 @@
 # Plotting spectra and fit results
 
+Load SpectralGrouping and CairoMakie in the same environment. Use
+`plot_curves` when you want bin edges, data, errors, and covariance as arrays
+without a plotting backend. [Installation](../README.md#install)
+
+| What to display | Function |
+| --- | --- |
+| Counts per detector bin | `plot_counts` |
+| Count-rate density, integrated rate, or counts | `plot_data` |
+| A fitted spectrum and optional residual panel | `plot_fit` |
+| Response-corrected photon or energy flux density | `plot_unfold` |
+
+## Run the synthetic example
+
 The [synthetic example](examples/plotting.jl) runs without FITS files and saves
 a two-column HETG figure and an RGS gap figure. Add AstroRegistry as described
 in the [installation instructions](../README.md#install), then run these
@@ -35,10 +48,14 @@ rate density per keV, Å, or Hz, depending on `xaxis`. Use `normalization=:rate`
 for an integrated count rate or `:counts` for integrated counts. The
 rendering keywords `xscale` and `yscale` accept `:linear` or `:log`.
 
-`plot_unfold` divides by detector sensitivity derived from the response and
-exposure and converts the result to flux density in the displayed coordinate.
+`plot_unfold` divides by detector sensitivity derived from the wavelength
+integral of the ARF folded through the RMF, exposure, and AREASCAL. If the
+observation has only an RMF, the function treats it as a full response with
+effective area included. The result is flux density in the display coordinate.
 It can run on data alone, including an ARF with a different incident grid
-from the RMF. For pooled spectra, counts and sensitivity are projected and
+from the RMF. An incident bin starting at zero uses a small positive lower
+bound for the sensitivity integral. Use `combine=:sum` for pooled flux.
+Counts and sensitivity are projected and
 summed before division. The curve is blank wherever pooled sensitivity is
 zero. For energy-flux plots in energy or frequency, the default power
 weighting produces `E F_E` or `ν F_ν`. Use `power=1` in wavelength or
@@ -60,7 +77,10 @@ full result or pass a slice directly. Count and rate overlays fold the source
 through the response. The default unfolded overlay corrects the folded model
 by the same sensitivity as the data. `model_display=:source` shows the
 incident source on the model grid within covered detector spans. Both are
-display conventions.
+display conventions. For standalone overlays, use ARFs and RMFs on the same
+incident bin boundaries. To overlay observations with different source
+models, make a call for each observation or result slice and reuse the same
+axes. [Shared axes](#shared-axes)
 
 ## Coadding RGS through detector gaps
 
@@ -154,12 +174,18 @@ Display coadding supports attached backgrounds. The fitting operation
 `combine_datasets(...; mode=:sum)` has separate restrictions and requires
 background-free raw counts. Use joint mode for native on/off W-stat.
 
-For rates, `combine=:sum` adds individual rates, and `:mean` averages them.
-`:exposure` divides total counts by total observation exposure,
-and `:mean_exposure` multiplies that rate by the number of observations.
-These use global coefficients through gaps. For a rate averaged by the
-effective exposure in each bin, account for detector coverage and exposure
-per bin separately.
+| Combine option | Counts | Rates and rate density |
+| --- | --- | --- |
+| `:none` (default) | One curve per observation | One curve per observation |
+| `:sum` | Total counts | Sum of observation rates |
+| `:mean` | Mean counts per observation | Mean of observation rates |
+| `:exposure` | Use a rate normalization | Total counts divided by total exposure |
+| `:mean_exposure` | Use a rate normalization | Exposure-weighted rate multiplied by the number of observations |
+
+These combinations use each observation's nominal exposure across detector
+gaps. To compute a rate averaged by effective exposure in each bin, account
+for detector coverage and exposure per bin separately. Unfolded plots offer
+`:none` and `:sum` and pool response weights before division.
 
 The reference-grid choice follows
 [ISIS grid matching](https://github.com/houckj/isis/blob/bc8e15a9aeecace0679fb9a90c6e8cabc551cfe6/share/hist-cmds.sl#L3034-L3058)
@@ -264,6 +290,10 @@ curve takes one style. A model inherits its observation's color unless
 `model_style` supplies one. Layer styles override the corresponding
 `color`, `linewidth`, `markersize`, and `errorbars` defaults for that layer.
 
+For a style with a single keyword, include the trailing comma in the Julia
+named tuple. For example, use `data_style=(color=:black,)` and
+`model_style=(color=:red,)`.
+
 | Style key | Effect |
 |---|---|
 | `geometry` | `:histogram` draws steps at bin edges, `:points` draws markers at bin centers, and `:line` connects centers across contiguous valid bins. |
@@ -272,7 +302,7 @@ curve takes one style. A model inherits its observation's color unless
 | `marker`, `markersize` | Set the marker shape and size. A positive size overlays markers on a histogram or line. Points default to size 6 when the size is zero. |
 | `errorbars` | Set `true` or `false` to show or hide available uncertainties. |
 | `errorbar_style` | Set `color`, `alpha`, `linewidth`, `whiskerwidth`, or `linecap` for the error bars. They use the curve color by default. An `alpha` of 0.3 gives the bars 30% opacity with an opaque color. |
-| `label` | Set the entry text when `legend=true`. |
+| `label` | Set the entry text. Set `legend=true` to display the legend. |
 
 For a fit with one data curve, plot markers and faint error bars with a
 separately styled folded model.
