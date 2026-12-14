@@ -5,6 +5,7 @@ its response. For Chandra HETG, put the two MEG orders in one group and the two
 HEG orders in another. Each source model is evaluated on its group's incident
 grid and folded independently through each order's response. The fit sums four
 native on/off W-stat contributions into two dataset subtotals.
+[Single-grid fitting and statistic selection](fitting.md)
 
 ```julia
 import SpectralFitting as SF
@@ -46,9 +47,10 @@ before creating `SF.FittingConfig`. For a subset of parameters, use
 can vary independently. For repeated names in a composite model, qualify
 the component, for example
 `SF.bindall!(problem, (:a1, :K))` or
-`SF.bind!(problem, (1, :a1, :K) => (2, :a1, :K))`. For cached Plasma.jl models,
-build one model per incident grid with the same AtomDB object. This gives each
-model a separate synthesis cache while sharing the atomic tables.
+`SF.bind!(problem, (1, :a1, :K) => (2, :a1, :K))`. For cached
+XRayPlasmaModels.jl models, construct one model per incident grid with the same
+AtomDB object. Each model has its own synthesis cache and shares the atomic
+tables.
 
 ## Bounded Optimization.jl fit
 
