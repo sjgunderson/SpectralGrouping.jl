@@ -195,3 +195,32 @@ end
     @test SF.measure(empty_stat, empty_joint.counts, [0.0, 3.0], nothing) == 0
     @test isinf(SF.measure(empty_stat, empty_joint.counts, [0.0, 0.0], nothing))
 end
+
+@testset "W-stat accepts count-rate roundoff and preserves measured values" begin
+    function joint_with_background(source_counts, background_rates)
+        background = spectrum(1:3, background_rates; units = u"counts / s", exposure = 10.0)
+        meg = dataset(spectrum(1:3, source_counts); background)
+        heg = dataset(spectrum(1:3, [1, 3, 2]); background = spectrum(1:3, [2, 4, 1]))
+        return combine_datasets(match_dataset_grids(meg, heg; reference = 1))
+    end
+
+    rounded = joint_with_background([0, 2, 4], [0.2, 0.2, 0.4])
+    source = [0.0, 2.000000000003609, 4.0]
+    rates = [1.9999999999963909, 1.9999999999963909, 3.999999999996391] ./ 10
+    joint = joint_with_background(source, rates)
+    stat = grid_statistic(joint)
+    @test SF.statistic_symbol(stat) == "W-stat"
+    @test stat.observed[1:3] == source
+    @test stat.background[1:3] == rates .* 10
+
+    prediction = [0.0, 1.0, 2.0, 1.0, 2.0, 3.0]
+    expected = SF.measure(grid_statistic(rounded), rounded.counts, prediction, nothing)
+    result = SF.measure(stat, joint.counts, prediction, nothing)
+    @test isapprox(result, expected; rtol = 1e-10)
+    @test SF.measure(stat, prediction, joint.counts, nothing) == result
+
+    fractional_off = joint_with_background([0, 2, 4], [0.2, 0.225, 0.4])
+    fractional_on = joint_with_background([0, 2.25, 4], [0.2, 0.2, 0.4])
+    @test_throws ArgumentError grid_statistic(fractional_off)
+    @test_throws ArgumentError grid_statistic(fractional_on)
+end

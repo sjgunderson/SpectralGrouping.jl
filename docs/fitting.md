@@ -57,8 +57,11 @@ these inputs, rebuild the dataset, any plans, and the fit problem.
 
 For W-stat, keep the source and measured background spectra in the fit.
 The statistic uses the raw off counts and the exposure, BACKSCAL, and
-AREASCAL ratios. For RGS with per-channel scales, attach them from the
-original PHA files before preparing the fit. [RGS channel scalings](rgs-channel-scalings.md)
+AREASCAL ratios. The count check allows numerical roundoff near an integer,
+including roundoff from converting count rates or densities. The likelihood
+uses the original floating-point counts. For RGS with per-channel scales,
+attach them from the original PHA files before preparing the fit.
+[RGS channel scalings](rgs-channel-scalings.md)
 
 Start from the original source and background spectra if the background
 has already been subtracted. Joint fitting derives statistical variances
