@@ -53,17 +53,16 @@ these inputs, rebuild the dataset, any plans, and the fit problem.
 | --- | --- |
 | Joint data with measured background and raw integer source and background counts | W-stat, a profiled on/off Poisson likelihood |
 | Background-free integer Poisson counts on joint bins, or an exact Poisson sum | Cash deviance |
-| Background-free data with supplied statistical errors, weighted joint counts, or a fractional sum | Chi-squared |
+| Background-free data with systematic errors, weighted joint counts, or a fractional sum | Chi-squared |
 
 For W-stat, keep the source and measured background spectra in the fit.
 The statistic uses the raw off counts and the exposure, BACKSCAL, and
 AREASCAL ratios. For RGS with per-channel scales, attach them from the
 original PHA files before preparing the fit. [RGS channel scalings](rgs-channel-scalings.md)
 
-If you already used SpectralFitting's `subtract_background!`, use a joint
-chi-squared fit with the propagated errors. Set
-`data.spectrum.error_statistics = SpectralFitting.ErrorStatistics.Numeric`
-on the background-subtracted dataset before preparing the joint data.
+Start from the original source and background spectra if the background
+has already been subtracted. Joint fitting derives statistical variances
+from the observed counts and ignores stored PHA statistical errors.
 
 Pass the selected `stat` into `fit`. For example, with OptimizationOptimJL
 installed in the analysis environment, the following runs a general

@@ -23,8 +23,18 @@ function _plot_background(counts, variance, alpha::Vector{Float64}, display = no
                                   copy(counts), copy(alpha), spdiagm(0 => ones(length(counts))))
 end
 
-_scaled_background(off::_PlotBackground) = (off.alpha .* off.counts, off.alpha^2 * off.covariance)
-_scaled_background(off::_ChannelPlotBackground) = (off.counts, off.covariance)
+function _display_covariance(member, counts = member.counts, covariance = member.covariance)
+    member.fractional && return covariance
+    floor_adjustment = ifelse.(member.coverage .> 0, _isis_count_variance.(counts) .- counts, 0.0)
+    return covariance + spdiagm(0 => floor_adjustment)
+end
+
+function _display_background(member, off::_PlotBackground)
+    covariance = _display_covariance(member, off.counts, off.covariance)
+    return off.alpha .* off.counts, off.alpha^2 * covariance
+end
+
+_display_background(member, off::_ChannelPlotBackground) = (off.counts, off.covariance)
 
 function _move_plot_background(off::_PlotBackground, transform)
     return _PlotBackground(transform * off.counts, transform * off.covariance * transpose(transform),
@@ -45,7 +55,8 @@ _reorder_plot_background(off::_ChannelPlotBackground, order) =
 
 """
 One observation on a detector grid. `counts` and `covariance` describe the
-on-region measurement. For ordinary `background`, multiply its off-region
+on-region measurement before applying the minimum display uncertainty.
+For ordinary `background`, multiply its off-region
 `counts` by `alpha` and covariance by `alpha^2` to obtain source-region
 equivalents. With channel scaling, `background.counts` and
 `background.covariance` are already in source-region units.
@@ -213,13 +224,13 @@ end
 function _read_plot_member(data, rows, geometry; unfold, read_background, model = nothing)
     rows = geometry.ascending ? rows : reverse(rows)
     grid = _detector_energy_grid(geometry.low[rows], geometry.high[rows])
-    counts, factors = _in_counts(data.spectrum, rows, grid.high .- grid.low)
-    variance, _ = _count_variance(data.spectrum, rows, counts, factors)
+    counts = _in_counts(data.spectrum, rows, grid.high .- grid.low)
+    variance = _count_variance(data.spectrum, counts)
     background = if read_background && !isnothing(data.background)
         exposure = _effective_exposure(data, data.spectrum, rows; allow_zero = true)
         off = _background_observation(data, rows, grid.high .- grid.low,
                                       exposure; allow_zero = true)
-        var, _ = _count_variance(data.background, off.rows, off.counts, off.factors)
+        var = _count_variance(data.background, off.counts)
         _plot_background(off.counts, var, off.scale, _background_display(data, rows))
     end
     weights = unfold ? _unfold_weights(data, rows, geometry.response_rows[rows]) : nothing

@@ -135,7 +135,11 @@ final bin edges, set `rebin=1` to use those edges as given.
 
 The joint dataset retains the original selected channels and projects
 counts, scaled background, covariance, and folded model onto the shared
-grid for pooled display.
+grid for pooled display. The statistical covariance comes from observed
+counts. Exact display bins receive the ISIS minimum error after rebinning.
+Fractional overlaps retain the propagated covariance. For per-channel
+background scales, the variance uses the squared scale of each contributing
+channel.
 With a grouped fit, use `combine=:none, rebin=1` for residuals on the fit
 bins. `plot_curves` exposes bin edges, validity, errors, and covariance
 without a graphics backend.

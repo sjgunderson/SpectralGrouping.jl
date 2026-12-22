@@ -265,7 +265,7 @@ end
         original = combine_datasets(match_dataset_grids(source_only))
         corrected = combine_datasets(match_dataset_grids(calibrated))
         @test isapprox(predict_counts(corrected, [1.0, 1.0]), 0.5 .* predict_counts(original, [1.0, 1.0]))
-        @test grid_statistic(corrected) isa SF.ChiSquared
+        @test SF.statistic_symbol(grid_statistic(corrected)) == "C-stat"
 
         net = write_scale_pha(joinpath(dir, "net.pha"), [1, 2], [10, 20]; role = "NET")
         @test_throws ArgumentError with_channel_scalings(source_only; source = net)

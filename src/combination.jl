@@ -7,7 +7,7 @@ struct _MemberResponse
     response::SparseMatrixCSC{Float64,Int}
     counts::Vector{Float64}
     variance::Vector{Float64}
-    explicit_errors::Bool
+    has_systematics::Bool
     background::Union{Nothing,Vector{Float64}}
     background_variance::Union{Nothing,Vector{Float64}}
     alpha::Union{Float64,Vector{Float64}}
@@ -66,30 +66,18 @@ function _in_counts(spectrum, rows, widths)
     scale, density = _counts_conversion(spectrum)
     factors = density ? Float64(scale) .* widths : fill(Float64(scale), length(rows))
     counts = Float64.(spectrum.data[rows]) .* factors
-    all(isfinite, counts) || throw(ArgumentError("selected counts must be finite"))
-    return counts, factors
+    all(x -> isfinite(x) && x >= 0, counts) ||
+        throw(ArgumentError("selected observed counts must be finite and nonnegative"))
+    return counts
 end
 
-function _count_variance(spectrum, rows, counts, factors)
-    errors = spectrum.errors
-    explicit = !isnothing(errors) && (any(<(0), counts) ||
-        !(spectrum.error_statistics in (SF.ErrorStatistics.Poisson, SF.ErrorStatistics.Unknown)))
-    variance = if explicit
-        length(errors) == length(spectrum.data) ||
-            throw(DimensionMismatch("statistical errors must match the spectrum"))
-        all(x -> isfinite(x) && x >= 0, view(errors, rows)) ||
-            throw(ArgumentError("statistical errors must be finite and nonnegative"))
-        (errors[rows] .* factors) .^ 2
-    else
-        max.(counts, 1.0)
-    end
+function _count_variance(spectrum, counts)
+    # Keep the count variance unfloored while applying detector overlaps.
     sys = spectrum.systematic_error
     isfinite(sys) && sys >= 0 || throw(ArgumentError("systematic error must be finite and nonnegative"))
-    if !iszero(sys)
-        variance .+= (sys .* counts) .^ 2
-    end
+    variance = iszero(sys) ? copy(counts) : counts .+ abs2.(sys .* counts)
     all(isfinite, variance) || throw(ArgumentError("count variances must be finite"))
-    return variance, explicit || !iszero(sys)
+    return variance
 end
 
 _every_scale(f, value::Real) = f(value)
@@ -119,7 +107,7 @@ function _background_observation(data, rows, widths, source_exposure; allow_zero
         all(iszero, view(bkg.quality, mapped)) ||
             throw(ArgumentError("a selected source channel has bad background QUALITY; mask it in the source before fitting or subtracting"))
     end
-    counts, factors = _in_counts(bkg, mapped, widths)
+    counts = _in_counts(bkg, mapped, widths)
     source_backscale = _pha_scale(data, data.spectrum, rows, :background_scale)
     background_backscale = _pha_scale(data, bkg, mapped, :background_scale)
     all(x -> _every_scale(v -> isfinite(v) && v > 0, x), (source_backscale, background_backscale)) ||
@@ -129,7 +117,7 @@ function _background_observation(data, rows, widths, source_exposure; allow_zero
     zero_allowed = allow_zero && data isa SF.SpectralData
     _every_scale(x -> isfinite(x) && (x > 0 || zero_allowed && iszero(x)), scale) ||
         throw(ArgumentError("invalid source-to-background scaling"))
-    return (; counts, factors, rows = mapped, scale)
+    return (; counts, rows = mapped, scale)
 end
 
 function _group_pha_scale(scale::_PHAScale, groups, rows)
@@ -160,7 +148,7 @@ function _group_background_display(data, plan, rows, off)
     native_counts, native_variance = zeros(length(plan.channels)), zeros(length(plan.channels))
     display = data.background_display
     if isnothing(display)
-        variance, _ = _count_variance(data.background, off.rows, off.counts, off.factors)
+        variance = _count_variance(data.background, off.counts)
         native_counts[rows] = off.scale .* off.counts
         native_variance[rows] = off.scale.^2 .* variance
     else
@@ -185,7 +173,7 @@ function grouped_dataset(data::_ChannelScaledData, plan::GroupingPlan)
     background, display, mapped = if isnothing(off)
         nothing, nothing, nothing
     else
-        counts, _ = _in_counts(data.spectrum, active_rows, widths)
+        counts = _in_counts(data.spectrum, active_rows, widths)
         _raw_counts(counts) && _raw_counts(off.counts) ||
             throw(ArgumentError("grouping calibrated on/off data requires raw integer counts in each selected input channel"))
         background_rows = zeros(Int, length(plan.channels))
@@ -202,13 +190,13 @@ function _member_response(data, incident, projection, coordinate, selected, geom
     grid, reversed = _detector_grid(geometry.low[rows], geometry.high[rows], coordinate)
     reversed && (rows = reverse(rows))
     widths = Float64.(geometry.high[rows]) .- Float64.(geometry.low[rows])
-    counts, factors = _in_counts(data.spectrum, rows, widths)
-    variance, explicit = _count_variance(data.spectrum, rows, counts, factors)
+    counts = _in_counts(data.spectrum, rows, widths)
+    variance = _count_variance(data.spectrum, counts)
     exposure = _effective_exposure(data, data.spectrum, rows)
     off = _background_observation(data, rows, widths, exposure)
     background = isnothing(off) ? nothing : off.counts
     background_variance = if !isnothing(off)
-        first(_count_variance(data.background, off.rows, off.counts, off.factors))
+        _count_variance(data.background, off.counts)
     end
     alpha = isnothing(off) ? 0.0 : off.scale
 
@@ -222,7 +210,8 @@ function _member_response(data, incident, projection, coordinate, selected, geom
         end
     end
     all(isfinite, values) || throw(ArgumentError("response entries must be finite after exposure and ARF scaling"))
-    return _MemberResponse(grid, incident, copy(projection), matrix, counts, variance, explicit,
+    return _MemberResponse(grid, incident, copy(projection), matrix, counts, variance,
+                           !iszero(data.spectrum.systematic_error),
                            background, background_variance, alpha, _background_display(data, rows),
                            Float64(data.spectrum.exposure_time))
 end
@@ -267,6 +256,7 @@ function _joint_dataset(match, plans, name)
     ranges = [(offsets[i] + 1):offsets[i + 1] for i in eachindex(members)]
     counts = reduce(vcat, (member.counts for member in members))
     variance = reduce(vcat, (member.variance for member in members))
+    variance .+= _isis_count_variance.(counts) .- counts
     width = isnothing(first(plans)) ? nothing : first(plans).target_width
     display_rebin = !isnothing(width) &&
         all(plan -> !isnothing(plan) && plan.target_width == width, plans) ? width : 1

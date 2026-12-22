@@ -197,15 +197,15 @@ function _display_counts(member, background)
     off = member.background
     background == :only && isnothing(off) &&
         return zeros(length(member.grid)), spzeros(length(member.grid), length(member.grid)), nothing
-    isnothing(off) && return member.counts, member.covariance, member.model
-    scaled, covariance = _scaled_background(off)
+    isnothing(off) && return member.counts, _display_covariance(member), member.model
+    scaled, covariance = _display_background(member, off)
     if background == :only
         return scaled, covariance, nothing
     elseif background == :subtract
-        return member.counts - scaled, member.covariance + covariance, member.model
+        return member.counts - scaled, _display_covariance(member) + covariance, member.model
     end
     model = isnothing(member.model) ? nothing : member.model + scaled
-    return member.counts, member.covariance, model
+    return member.counts, _display_covariance(member), model
 end
 
 function _make_plot_curve(grid, counts, covariance, multiplier, valid, label, fractional;

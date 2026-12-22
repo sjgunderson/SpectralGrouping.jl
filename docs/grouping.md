@@ -38,16 +38,19 @@ EBOUNDS. Build a new plan whenever you change the channel selection.
 
 The count and S/N rules use raw source-region counts, including background
 events in that region. Apply them before background subtraction.
-`group_snr` defaults to Poisson noise. Pass
-`errors=data.spectrum.errors` to use independent one-sigma errors in the
-spectrum's current units. Use `max_channels` with counts or S/N to limit
-the width. Bins that fall short of a target remain active.
+`group_snr` uses the square root of the summed observed counts as the
+signal-to-noise ratio. Use `max_channels` with counts or S/N to limit the
+width. Bins that fall short of a target remain active.
 
 Each call returns a new dataset. It sums the source and matching background
-channels, along with the corresponding detector rows of the RMF. Numeric
-errors add in quadrature. For Poisson errors, SpectralFitting calculates
-the count error from the total for the grouped bin. If the spectrum has
-per-channel scale factors in its PHA, attach them before grouping.
+channels, along with the corresponding detector rows of the RMF.
+SpectralGrouping ignores the PHA's `STAT_ERR` values and recomputes each
+one-sigma statistical error from the summed observed counts. It uses the
+ISIS Poisson rebinning rule, taking the square root of the bin total and
+assigning a one-count error to an empty bin. For rates and densities the
+package sums in count space, then converts the counts and errors back
+to the spectrum's units. Keep the source and background measurements
+separate, and attach any per-channel PHA scale factors before grouping.
 [RGS channel scalings](rgs-channel-scalings.md)
 
 ## Reuse a grouping plan
