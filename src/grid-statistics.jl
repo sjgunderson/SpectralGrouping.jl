@@ -16,14 +16,14 @@ end
 SF.statistic_symbol(::_JointWStat) = "W-stat"
 
 _has_background(data::JointDataset) = any(member -> !isnothing(member.background), data.members)
-_has_explicit_errors(data::AbstractGridDataset) = any(member -> member.explicit_errors, data.members)
+_has_systematics(data::AbstractGridDataset) = any(member -> member.has_systematics, data.members)
 
 """
     grid_statistic(data)
 
 Choose a statistic for the prepared dataset. Uses a profiled Poisson
 likelihood for joint data with measured backgrounds, Cash deviance for
-background-free integer Poisson counts, and chi-squared for supplied errors,
+background-free integer Poisson counts, and chi-squared for systematic errors,
 weighted joint counts or fractional sums. Chi-squared on a fractional sum
 uses the full propagated covariance.
 """
@@ -41,12 +41,12 @@ function grid_statistic(data::JointDataset)
         end
         return _GridPoisson(data.counts, background, alpha)
     end
-    return _has_explicit_errors(data) || !_raw_counts(data.counts) ?
+    return _has_systematics(data) || !_raw_counts(data.counts) ?
         SF.ChiSquared() : _GridPoisson(data.counts, nothing, nothing)
 end
 
 function grid_statistic(data::SummedDataset)
-    return data.fractional || _has_explicit_errors(data) ?
+    return data.fractional || _has_systematics(data) ?
         SF.ChiSquared() : _GridPoisson(data.counts, nothing, nothing)
 end
 

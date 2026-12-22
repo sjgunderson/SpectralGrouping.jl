@@ -144,7 +144,7 @@ function _counts_conversion(spectrum::SF.Spectrum)
 end
 
 """
-    grouping_plan(data, method, [target]; mask=nothing, max_channels=nothing, errors=nothing)
+    grouping_plan(data, method, [target]; mask=nothing, max_channels=nothing)
 
 Build a grouping plan on the detector grid of a SpectralFitting `SpectralData`
 or a spectrum returned by `with_channel_scalings`.
@@ -155,15 +155,13 @@ for a fixed number of channels, `:snr` for a minimum signal-to-noise ratio, or
 An optional Boolean `mask` further restricts `data.data_mask`. Groups stop at
 excluded rows, missing channel labels, and gaps in the response EBOUNDS.
 Short groups are retained and identified by `met_target`. `max_channels`
-caps group size for `:counts` and `:snr`. For `:snr`, the default is Poisson
-noise, and `errors` can supply independent one-sigma errors in the spectrum's
-current units.
+caps group size for `:counts` and `:snr`. S/N is the square root of the
+summed source-region counts.
 """
 function grouping_plan(
     data::_DetectorData, method::Symbol, target = nothing;
     mask::Union{Nothing, AbstractVector{Bool}} = nothing,
     max_channels::Union{Nothing, Integer} = nothing,
-    errors::Union{Nothing, AbstractVector{<:Real}} = nothing,
 )
     method in (:counts, :width, :snr, :ogip) || throw(ArgumentError("unknown grouping method: $method"))
     if method == :ogip
@@ -178,7 +176,6 @@ function grouping_plan(
         max_channels > 0 && method in (:counts, :snr) ||
             throw(ArgumentError("max_channels must be positive and is only available for counts and S/N grouping"))
     end
-    isnothing(errors) || method == :snr || throw(ArgumentError("errors is only available for S/N grouping"))
 
     rows = _selected_rows(data, mask)
     geometry = _geometry(data, rows)
@@ -191,13 +188,7 @@ function grouping_plan(
         length(flags) == n || throw(DimensionMismatch("GROUPING must have one flag per source channel"))
         all(flag -> flag in (-1, 0, 1), flags) || throw(ArgumentError("invalid OGIP GROUPING flag"))
     end
-    if !isnothing(errors)
-        Base.require_one_based_indexing(errors)
-        length(errors) == n || throw(DimensionMismatch("errors must have one value per source channel"))
-    end
-
     counts = zeros(Float64, n)
-    variances = isnothing(errors) ? counts : similar(counts)
     if method in (:counts, :snr)
         scale, density = _counts_conversion(spectrum)
         for row in rows
@@ -206,11 +197,6 @@ function grouping_plan(
             isfinite(count) && count >= 0 ||
                 throw(ArgumentError("counts and S/N grouping require finite, nonnegative source counts"))
             counts[row] = count
-            if !isnothing(errors)
-                sigma = errors[row] * factor
-                isfinite(sigma^2) && sigma >= 0 || throw(ArgumentError("invalid S/N error at source row $row"))
-                variances[row] = sigma^2
-            end
         end
     end
 
@@ -218,16 +204,14 @@ function grouping_plan(
     met = BitVector()
     start = first(rows)
     total_counts = 0.0
-    total_variance = 0.0
     for (k, row) in enumerate(rows)
         total_counts += counts[row]
-        total_variance += variances[row]
         width = row - start + 1
         at_break = k == length(rows) || !_adjacent(channels, geometry, row, rows[k + 1])
         reached = if method == :counts
             total_counts >= target
         elseif method == :snr
-            total_variance > 0 && total_counts / sqrt(total_variance) >= target
+            sqrt(total_counts) >= target
         elseif method == :width
             width == target
         else
@@ -241,7 +225,6 @@ function grouping_plan(
                 start = rows[k + 1]
             end
             total_counts = 0.0
-            total_variance = 0.0
         end
     end
     if !geometry.ascending
@@ -265,48 +248,41 @@ function group_sum(plan::GroupingPlan, values::AbstractVector)
     return [sum(view(values, group)) for group in plan.groups]
 end
 
+# ISIS validates the Poisson error after rebinning. With its default
+# minimum-error setting, a sigma at or below 0.9 is replaced by one count.
+_isis_count_variance(counts) = sqrt(counts) > 0.9 ? counts : one(counts)
+
 function _group_spectrum(
     spectrum::SF.Spectrum{T}, groups, spectrum_rows, geometry, low, high,
 ) where {T}
     n = length(spectrum.channels)
-    errors = spectrum.errors
-    length(spectrum.data) == length(spectrum.quality) == n &&
-        (isnothing(errors) || length(errors) == n) ||
+    length(spectrum.data) == length(spectrum.quality) == n ||
         throw(DimensionMismatch("spectrum channel arrays differ in length"))
     exposure_factor, density = _counts_conversion(spectrum)
     counts_conversion = density ? exposure_factor .* (high .- low) : fill(exposure_factor, length(groups))
     output = zeros(T, length(groups))
     quality = zeros(Int, length(groups))
-    output_errors = isnothing(errors) ? nothing : similar(output)
-    poisson = spectrum.error_statistics == SF.ErrorStatistics.Poisson
+    output_errors = similar(output)
     for (i, group) in enumerate(groups)
         counts = zero(promote_type(T, Float64))
-        variance = zero(counts)
         for source_row in group
             row = spectrum_rows[source_row]
             factor = density ?
                 exposure_factor * (geometry.high[source_row] - geometry.low[source_row]) : exposure_factor
-            counts += spectrum.data[row] * factor
+            count = spectrum.data[row] * factor
+            isfinite(count) && count >= 0 ||
+                throw(ArgumentError("grouping requires finite, nonnegative observed counts"))
+            counts += count
             quality[i] = max(quality[i], spectrum.quality[row])
-            if !isnothing(errors) && !poisson
-                variance += (errors[row] * factor)^2
-            end
         end
         output[i] = counts / counts_conversion[i]
-        if !isnothing(output_errors)
-            if poisson
-                isfinite(counts) && counts >= 0 ||
-                    throw(ArgumentError("Poisson error propagation requires finite, nonnegative grouped counts"))
-                output_errors[i] = SF.count_error(counts, 1.0) / counts_conversion[i]
-            else
-                output_errors[i] = sqrt(variance) / counts_conversion[i]
-            end
-        end
+        isfinite(counts) || throw(ArgumentError("grouped counts must be finite"))
+        output_errors[i] = sqrt(_isis_count_variance(counts)) / counts_conversion[i]
     end
     return SF.Spectrum{T}(
         collect(1:length(groups)), quality, ones(Int, length(groups)), output,
         spectrum.units, spectrum.exposure_time, spectrum.background_scale, spectrum.area_scale,
-        spectrum.error_statistics, output_errors, spectrum.systematic_error,
+        SF.ErrorStatistics.Poisson, output_errors, spectrum.systematic_error,
         spectrum.telescope_name, spectrum.instrument,
     )
 end
@@ -351,6 +327,7 @@ end
 Return a fresh SpectralFitting dataset with the plan applied to the source,
 background, and response rows. The incident model grid and ARF are carried
 through. The output's energy_low and energy_high arrays retain detector gaps.
+Statistical errors are recomputed from each bin's summed observed counts.
 For a channel-scaled input, return a fresh calibrated dataset with the native
 response factors applied before summing the rows.
 """

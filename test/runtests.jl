@@ -43,9 +43,11 @@ end
     @test grouped.spectrum.data == [10, 4, 10, 10, 2]
     @test group_counts(data, 10).spectrum.data == grouped.spectrum.data
     @test SF.make_objective(SF.ContiguouslyBinned(u"counts"), grouped) == grouped.spectrum.data
-    @test isapprox(grouped.spectrum.errors, sqrt.([5, 9, 36, 113, 81]))
+    @test isapprox(grouped.spectrum.errors, sqrt.(grouped.spectrum.data))
+    layout = SF.ContiguouslyBinned(u"counts")
+    @test isapprox(SF.make_objective_variance(layout, grouped), grouped.spectrum.data)
     @test grouped.background.data == [5, 4, 7, 19, 11]
-    @test isapprox(grouped.background.errors, sqrt.([2, 1, 1, 2, 1]))
+    @test isapprox(grouped.background.errors, sqrt.(grouped.background.data))
     @test grouped.background.exposure_time == 20
     @test grouped.background.background_scale == 3
     @test grouped.background.area_scale == 0.5
@@ -73,8 +75,6 @@ end
     @test group_width(data, 2).spectrum.data == [4, 4]
     @test grouping_plan(data, :width, 2).met_target == [true, false]
     @test group_snr(data, 2).spectrum.data == [4, 4]
-    @test group_snr(data, 2; errors = [2, 2, 2]).spectrum.data == [8]
-    @test grouping_plan(data, :snr, 2; errors = zeros(3)).met_target == [false]
     @test grouping_plan(data, :counts, 8; max_channels = 1).met_target == falses(3)
     @test group_counts(data, 100).spectrum.data == [8]
     @test group_width(data, 2; mask = Bool[true, false, true]).spectrum.data == [1, 4]
@@ -83,26 +83,51 @@ end
     @test_throws ArgumentError group_width(data, 0)
     @test_throws ArgumentError group_counts(data, Inf)
     @test_throws ArgumentError group_counts(data, 2; mask = falses(3))
-    @test_throws DimensionMismatch group_snr(data, 2; errors = ones(2))
 
     file = dataset(spectrum(1:6, 1:6; flags = [1, -1, -1, 0, 1, -1]);
                    mask = BitVector([false, true, true, true, true, true]))
     @test grouping_plan(file, :ogip).groups == [2:3, 4:4, 5:6]
     @test group_ogip(file).spectrum.data == [5, 4, 11]
+    @test isapprox(group_ogip(file).spectrum.errors, sqrt.([5, 4, 11]))
     @test data.spectrum.grouping == ones(Int, 3)
+end
+
+@testset "Poisson errors come from grouped source and background counts" begin
+    for statistics in (SF.ErrorStatistics.Numeric, SF.ErrorStatistics.Poisson, SF.ErrorStatistics.Unknown)
+        for errors in (fill(NaN, 6), nothing)
+            on = spectrum(1:6, [0, 0, 0, 1, 4, 0]; errors, statistics)
+            off = spectrum(1:6, [0, 0, 2, 0, 0, 0]; errors, statistics)
+            data = dataset(on; background = off)
+            plan = grouping_plan(data, :width, 2)
+            grouped = grouped_dataset(data, plan)
+            @test grouped.spectrum.errors == [1, 1, 2]
+            @test grouped.background.errors == [1, sqrt(2), 1]
+            @test grouped.spectrum.error_statistics == SF.ErrorStatistics.Poisson
+            @test grouping_plan(data, :snr, 2).groups == [1:5, 6:6]
+            joint = combine_datasets(match_dataset_grids(data); groupings = (plan,))
+            @test joint.variance == [1, 1, 4]
+            @test SF.statistic_symbol(grid_statistic(joint)) == "W-stat"
+            native = plot_curves(data; kind = :counts, rebin = 2)
+            @test only(native.data).covariance == [2 0 0; 0 3 0; 0 0 5]
+            @test only(native.data).error == only(plot_curves(grouped; kind = :counts).data).error
+        end
+    end
+
+    net = dataset(spectrum(1:2, [3, -1]))
+    @test_throws ArgumentError group_width(net, 2)
 end
 
 @testset "RATE, density, Poisson errors and reversed detector grid" begin
     rates = dataset(spectrum(0:2, [0.2, 0.3, 0.1]; units = u"counts / s", statistics = SF.ErrorStatistics.Poisson))
     grouped = group_counts(rates, 5)
     @test isapprox(grouped.spectrum.data, [0.5, 0.1])
-    @test isapprox(grouped.spectrum.errors, SF.count_error.([5, 1], 1.0) ./ 10)
+    @test isapprox(grouped.spectrum.errors, sqrt.([5, 1]) ./ 10)
 
     density = dataset(spectrum(0:2, [2, 4, 1]; units = u"counts / keV", errors = fill(2.0, 3));
                       low = [1.0, 1.5, 3.0], high = [1.5, 3.0, 4.0])
     density_grouped = group_counts(density, 7)
     @test isapprox(density_grouped.spectrum.data, [3.5, 1.0])
-    @test isapprox(density_grouped.spectrum.errors, [sqrt(10) / 2, 2.0])
+    @test isapprox(density_grouped.spectrum.errors, [sqrt(7) / 2, 1.0])
 
     reversed = dataset(spectrum(0:2, [1, 3, 4]); low = [3.0, 2.0, 1.0])
     plan = grouping_plan(reversed, :width, 2)

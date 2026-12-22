@@ -5,7 +5,7 @@
     @test counts.grid.low == [1.0, 4]
     @test counts.grid.high == [3.0, 6]
     @test counts.y == [12, 12]
-    @test Matrix(counts.covariance) == [5 0; 0 25]
+    @test Matrix(counts.covariance) == [12 0; 0 12]
     wave = only(plot_curves(data; kind = :counts, rebin = 4, xaxis = :wavelength).data)
     @test wave.y == reverse(counts.y)
     @test wave.error == reverse(counts.error)
@@ -33,7 +33,7 @@ end
     @test length(plot_curves(match; kind = :counts).data) == 2
     combined = only(plot_curves(match; kind = :counts, combine = :sum, xaxis = :wavelength).data)
     weights = [1 / 3, 2 / 3]
-    expected = [4.0 0; 0 1] + 12 .* (weights * weights')
+    expected = [20.0 0; 0 10] + 12 .* (weights * weights')
     @test isapprox(combined.y, [24.0, 18])
     @test isapprox(Matrix(combined.covariance), expected)
     @test combined.fractional

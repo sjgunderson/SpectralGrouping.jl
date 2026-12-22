@@ -138,12 +138,12 @@ function _residual_curve(members, fit_members, xaxis, mode, statistic, backgroun
 
     observed = reduce(+, (m.counts for m in members))
     source = reduce(+, (m.model for m in members))
-    variance = reduce(+, (diag(m.covariance) for m in members))
+    variance = reduce(+, (diag(_display_covariance(m)) for m in members))
     estimate = zeros(n)
     for member in members
         off = member.background
         if !isnothing(off)
-            scaled, covariance = _scaled_background(off)
+            scaled, covariance = _display_background(member, off)
             estimate .+= scaled
             variance .+= diag(covariance)
         end
