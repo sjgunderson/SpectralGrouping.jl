@@ -222,3 +222,41 @@ end
     @test isapprox(SF.measure(stat, joint.counts, prediction, nothing), expected)
     @test isapprox(SF.measure(stat, prediction, joint.counts, nothing), expected)
 end
+
+@testset "Cash accepts count-rate roundoff and preserves measured values" begin
+    function joint_with_background(source_counts, background_rates)
+        background = spectrum(1:3, background_rates; units = u"counts / s", exposure = 10.0)
+        meg = dataset(spectrum(1:3, source_counts); background)
+        heg = dataset(spectrum(1:3, [1, 3, 2]); background = spectrum(1:3, [2, 4, 1]))
+        return combine_datasets(match_dataset_grids(meg, heg; reference = 1))
+    end
+
+    rounded = joint_with_background([0, 2, 4], [0.2, 0.2, 0.4])
+    source = [0.0, 2.000000000003609, 4.0]
+    rates = [1.9999999999963909, 1.9999999999963909, 3.999999999996391] ./ 10
+    joint = joint_with_background(source, rates)
+    stat = grid_statistic(joint)
+    @test SF.statistic_symbol(stat) == "C-stat"
+    @test joint.counts[1:3] == source
+    @test stat.background[joint.counts][1:3] == rates .* 10
+
+    prediction = [0.0, 1.0, 2.0, 1.0, 2.0, 3.0]
+    expected = SF.measure(grid_statistic(rounded), rounded.counts, prediction, nothing)
+    result = SF.measure(stat, joint.counts, prediction, nothing)
+    @test isapprox(result, expected; rtol = 1e-10)
+    @test SF.measure(stat, prediction, joint.counts, nothing) == result
+
+    fractional_off = joint_with_background([0, 2, 4], [0.2, 0.225, 0.4])
+    fractional_on = joint_with_background([0, 2.25, 4], [0.2, 0.2, 0.4])
+    @test SF.statistic_symbol(grid_statistic(fractional_off)) == "C-stat"
+    @test SF.statistic_symbol(grid_statistic(fractional_on)) == "C-stat"
+
+    raw = dataset(spectrum(1:3, source))
+    raw_joint = combine_datasets(match_dataset_grids(raw))
+    @test SF.statistic_symbol(grid_statistic(raw_joint)) == "C-stat"
+    @test raw_joint.counts == source
+    @test combine_datasets(match_dataset_grids(raw); mode = :sum).counts == [0, 2, 4]
+    fractional = dataset(spectrum(1:3, [0, 2.25, 4]))
+    @test grid_statistic(combine_datasets(match_dataset_grids(fractional))) isa SF.ChiSquared
+    @test_throws ArgumentError combine_datasets(match_dataset_grids(fractional); mode = :sum)
+end

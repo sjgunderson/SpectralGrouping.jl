@@ -62,6 +62,8 @@ prediction. The Cash statistic evaluates the source-region counts against
 that total. It keeps fractional count values, including those recovered
 from a PHA rate, and uses ISIS's zero-count and zero-mean conventions.
 A negative total predicted count has infinite cost.
+For background-free data, the integer count check allows numerical
+roundoff, including from converting count rates or densities.
 For RGS with per-channel scales, attach them from the original PHA files
 before preparing the fit. [RGS channel scalings](rgs-channel-scalings.md)
 

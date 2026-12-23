@@ -265,7 +265,13 @@ function _joint_dataset(match, plans, name)
                         display_rebin, native_members)
 end
 
-_raw_counts(values) = all(x -> x >= 0 && abs(x - round(x)) <= EDGE_RTOL * max(1.0, abs(x)), values)
+function _raw_counts(values)
+    # Rate and density conversions can leave small absolute count errors.
+    return all(values) do count
+        isfinite(count) && count >= 0 &&
+            isapprox(count, round(count); atol = 1e-10, rtol = 16 * eps(Float64))
+    end
+end
 
 function _summed_dataset(match, plans, coordinate, grid, name)
     all(data -> isnothing(data.background), match.datasets) ||
