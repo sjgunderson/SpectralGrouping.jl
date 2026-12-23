@@ -357,8 +357,7 @@ function _plot_labels(opts, statistic, res, fractional)
     elseif statistic == :chi2
         mod1(res, 3) == 1 ? "Residual (σ)" : "Signed χ²"
     else
-        stat = statistic == :wstat ? "W" : "C"
-        prefix = mod1(res, 3) == 1 ? "Signed √Δ$stat" : "Signed Δ$stat"
+        prefix = mod1(res, 3) == 1 ? "Signed √ΔC" : "Signed ΔC"
         fractional ? prefix * " (rebinned diagnostic)" : prefix
     end
     return xlabel, ylabel, label
@@ -419,7 +418,7 @@ function plot_curves(
     end
     statistic = _plot_statistic(residual_stat, fit_stat)
     fit_residuals = pooling && data isa JointDataset && !isnothing(data.native_members) &&
-        res > 0 && mod1(res, 3) != 3 && statistic in (:cash, :wstat)
+        res > 0 && mod1(res, 3) != 3 && statistic == :cash
     inputs = _read_plot_inputs(data, source_model, extension, fit_stat; groupings, pooling,
                                reference, unfold = unfolding, read_background = background != :include)
     # The data panel can use native channels while Poisson residuals use the fit bins.
@@ -429,7 +428,7 @@ function plot_curves(
     else
         inputs.members
     end
-    groups, residual_groups, fit_groups = if pooling
+    groups, residual_groups = if pooling
         if inputs.summed && combine == :none
             # The detector overlap matrices on the fitted sum define the physical view.
             combine = normalization == :counts || unfolding ? :sum : :exposure
@@ -437,21 +436,17 @@ function plot_curves(
         aligned = rebin_detector_grid(_align_plot_inputs(inputs, matching_coordinate), rebin)
         residuals = fit_residuals ? _align_fit_residuals(residual_inputs, aligned) :
             aligned.members
-        [aligned.members], [residuals], [residual_inputs]
+        [aligned.members], [residuals]
     else
         individual = [_plot_rebin([member], rebin, background) for member in inputs.members]
-        individual, individual, [[member] for member in residual_inputs]
+        individual, individual
     end
 
     opts = (; kind, xaxis, normalization, combine, background, show_model, flux_unit,
             power, power_scale, scale = Float64(scale), offset = Float64(offset))
     curves, models, residuals = PlotCurve[], PlotCurve[], PlotCurve[]
     model_data_indices = Int[]
-    if res != 0 && mod1(res, 3) != 3 && statistic == :wstat &&
-            all(m -> isnothing(m.background), Iterators.flatten(residual_groups))
-        throw(ArgumentError("W-stat residuals require measured off-region counts"))
-    end
-    for (group, residual_group, fit_group) in zip(groups, residual_groups, fit_groups)
+    for (group, residual_group) in zip(groups, residual_groups)
         curve, folded = _display_run(group, opts)
         push!(curves, curve)
         if !isnothing(folded)
@@ -463,10 +458,10 @@ function plot_curves(
             end
         end
         if res in 1:3
-            append!(residuals, [_residual_curve([member], [fit_member], xaxis, res, statistic, background)
-                                for (member, fit_member) in zip(residual_group, fit_group)])
+            append!(residuals, [_residual_curve([member], xaxis, res, statistic, background)
+                                for member in residual_group])
         elseif res != 0
-            push!(residuals, _residual_curve(residual_group, fit_group, xaxis, res, statistic, background))
+            push!(residuals, _residual_curve(residual_group, xaxis, res, statistic, background))
         end
     end
     xlabel, ylabel, residual_label = _plot_labels(opts, statistic, res, any(c -> c.fractional, residuals))

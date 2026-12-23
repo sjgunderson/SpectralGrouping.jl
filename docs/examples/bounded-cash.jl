@@ -3,7 +3,7 @@ import ForwardDiff
 import Optimization
 using OptimizationOptimJL: Optim
 
-function fit_bounded_wstat(cfg; maxiters = 1_000)
+function fit_bounded_cash(cfg; maxiters = 1_000)
     p0 = SF.get_value.(cfg.u0)
     lower = SF.get_lowerlimit.(cfg.u0)
     upper = SF.get_upperlimit.(cfg.u0)

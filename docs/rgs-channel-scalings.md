@@ -98,25 +98,19 @@ For an individual spectrum, `SG.group_width(first(rgs_scaled), 5)` returns
 a fresh calibrated spectrum with the grouping applied. It can be plotted
 directly or passed to `match_dataset_grids` for fitting.
 
-Each fit bin contains the summed raw on counts, summed raw off counts, and
-the sum of the folded model after applying each channel's response scale.
-For grouped W-stat, the background factor follows [Sherpa's W-stat
-convention](https://sherpa.readthedocs.io/en/4.19.0/_modules/sherpa/stats.html#WStat.calc_stat).
-Within each group, replace each of the four scale columns in the expression
-for `alpha` by the midpoint of its minimum and maximum. Plots of the net
-spectrum still sum the individually scaled off counts and propagate their
-variances. The plotted net counts can therefore differ from the grouped
-W-stat's raw on counts minus its group factor times the raw off counts.
-Omit `groupings` to use one W-stat contribution per selected native channel.
+For Cash, the folded source model and measured background are scaled on
+the native channels before summing into fit bins. The fit uses the same
+scaled background as the net spectrum display. Omit `groupings` to use one
+Cash contribution per selected native channel.
 
 For a PN, MOS, and RGS fit, create a new fitting problem with the prepared
 `jointrgs`, reapply parameter bindings, and create a fresh config using
 `stat=SG.grid_statistic(jointpn, jointmos, jointrgs)`.
 
 Use `SG.plot_fit(result; index=3, combine=:none, rebin=1, res=1,
-residual_stat=:wstat)` for residuals on the RGS fit bins if RGS is the third
+residual_stat=:cash)` for residuals on the RGS fit bins if RGS is the third
 fit slice. For a combined RGS display, keep `combine=:exposure` and
-`residual_stat=:wstat` with `res=4` (signed square root) or `res=5`
+`residual_stat=:cash` with `res=4` (signed square root) or `res=5`
 (signed deviance). The [plotting guide](plotting.md#residuals) describes
 how the diagnostic handles different background scales and fractional
 overlaps.

@@ -7,20 +7,15 @@ end
 struct _ChannelPlotBackground
     counts::Vector{Float64}
     covariance::SparseMatrixCSC{Float64,Int}
-    off_counts::Vector{Float64}
-    alpha::Vector{Float64}
-    # Columns map displayed bins to the contributing W-stat bins.
-    fit_overlap::SparseMatrixCSC{Float64,Int}
 end
 
 _plot_background(counts, variance, alpha::Float64, ::Nothing = nothing) =
     _PlotBackground(copy(counts), spdiagm(0 => variance), alpha)
 
 function _plot_background(counts, variance, alpha::Vector{Float64}, display = nothing)
-    scaled, scaled_variance = isnothing(display) ?
-        (alpha .* counts, alpha.^2 .* variance) : (display.counts, display.variance)
-    return _ChannelPlotBackground(scaled, spdiagm(0 => scaled_variance),
-                                  copy(counts), copy(alpha), spdiagm(0 => ones(length(counts))))
+    scaled_variance = isnothing(display) ? alpha.^2 .* variance : display.variance
+    return _ChannelPlotBackground(_scaled_background_counts(counts, alpha, display),
+                                  spdiagm(0 => scaled_variance))
 end
 
 function _display_covariance(member, counts = member.counts, covariance = member.covariance)
@@ -42,16 +37,14 @@ function _move_plot_background(off::_PlotBackground, transform)
 end
 
 function _move_plot_background(off::_ChannelPlotBackground, transform)
-    return _ChannelPlotBackground(transform * off.counts, transform * off.covariance * transpose(transform),
-                                  off.off_counts, off.alpha, off.fit_overlap * transpose(transform))
+    return _ChannelPlotBackground(transform * off.counts, transform * off.covariance * transpose(transform))
 end
 
 _reorder_plot_background(off::_PlotBackground, order) =
     _PlotBackground(off.counts[order], off.covariance[order, order], off.alpha)
 
 _reorder_plot_background(off::_ChannelPlotBackground, order) =
-    _ChannelPlotBackground(off.counts[order], off.covariance[order, order], off.off_counts,
-                           off.alpha, off.fit_overlap[:, order])
+    _ChannelPlotBackground(off.counts[order], off.covariance[order, order])
 
 """
 One observation on a detector grid. `counts` and `covariance` describe the

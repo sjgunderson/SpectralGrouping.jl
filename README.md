@@ -60,7 +60,7 @@ display(p.figure)
 | --- | --- |
 | Group by counts, width, signal-to-noise, or PHA flags | [Group a dataset](docs/grouping.md) |
 | Fit multiple observations with a common source and their own responses | [Match grids and fit spectra](docs/fitting.md) |
-| Fit native on/off counts on several incident grids | [Multi-grid W-stat](docs/multi-grid-wstat.md) |
+| Fit native on/off counts on several incident grids | [Multi-grid Cash](docs/multi-grid-cash.md) |
 | Coadd for display, plot residuals, unfold a spectrum, or customize its style | [Plotting](docs/plotting.md) |
 | Fit or plot RGS spectra with channel-dependent AREASCAL and BACKSCAL | [RGS channel scalings](docs/rgs-channel-scalings.md) |
 

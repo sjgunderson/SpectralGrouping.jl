@@ -1,108 +1,74 @@
-# The observed vector identifies the data in both SpectralFitting 0.7.x
-# measure call orders. Its general optimizer passes model then data, while
-# finalization and result diagnostics pass data then model.
-struct _GridPoisson <: SF.AbstractStatistic
-    observed::Vector{Float64}
-    background::Union{Nothing,Vector{Float64}}
-    alpha::Union{Nothing,Vector{Float64}}
+# SpectralFitting 0.7.x passes model first in its general optimizer and
+# data first in the finalizer. Identify the data by its objective vector.
+struct _GridCash <: SF.AbstractStatistic
+    background::IdDict{Vector{Float64},Vector{Float64}}
 end
 
-SF.statistic_symbol(stat::_GridPoisson) = isnothing(stat.background) ? "C-stat" : "W-stat"
-
-struct _JointWStat <: SF.AbstractStatistic
-    by_observation::IdDict{Vector{Float64},_GridPoisson}
-end
-
-SF.statistic_symbol(::_JointWStat) = "W-stat"
+SF.statistic_symbol(::_GridCash) = "C-stat"
 
 _has_background(data::JointDataset) = any(member -> !isnothing(member.background), data.members)
 _has_systematics(data::AbstractGridDataset) = any(member -> member.has_systematics, data.members)
 
+_uses_cash(data::JointDataset) =
+    _has_background(data) || (!_has_systematics(data) && _raw_counts(data.counts))
+_uses_cash(data::SummedDataset) = !data.fractional && !_has_systematics(data)
+
+function _cash_background(data::JointDataset)
+    background = zeros(length(data.counts))
+    for (member, rows) in zip(data.members, data.member_ranges)
+        if !isnothing(member.background)
+            background[rows] .= _scaled_background_counts(member.background, member.alpha,
+                                                          member.background_display)
+        end
+    end
+    all(isfinite, background) || throw(ArgumentError("scaled background counts must be finite"))
+    return background
+end
+
+_cash_background(data::SummedDataset) = zeros(length(data.counts))
+
+function _grid_cash(datasets)
+    background = IdDict{Vector{Float64},Vector{Float64}}()
+    for data in datasets
+        _uses_cash(data) || throw(ArgumentError("every dataset in a multi-dataset Cash fit must select Cash"))
+        haskey(background, data.counts) &&
+            throw(ArgumentError("a dataset cannot be registered twice for Cash"))
+        background[data.counts] = _cash_background(data)
+    end
+    return _GridCash(background)
+end
+
 """
     grid_statistic(data)
+    grid_statistic(first, second, rest...)
 
-Choose a statistic for the prepared dataset. Uses a profiled Poisson
-likelihood for joint data with measured backgrounds, Cash deviance for
-background-free integer Poisson counts, and chi-squared for systematic errors,
-weighted joint counts or fractional sums. Chi-squared on a fractional sum
-uses the full propagated covariance.
+Use ISIS Cash for joint data with measured backgrounds and for raw
+background-free count data. Cash adds the fixed, scaled background to the
+folded source and evaluates the Poisson deviance on the observed counts.
+Background-free data with systematic errors, weighted joint counts, and
+fractional sums use chi-squared. A fractional sum uses the full covariance.
+
+For a problem with multiple prepared datasets, all must select Cash. Each
+model/data pair keeps its own incident grid and detector bins.
 """
-function grid_statistic(data::JointDataset)
-    if _has_background(data)
-        _raw_counts(data.counts) || throw(ArgumentError("W-stat requires raw integer source counts"))
-        background, alpha = zeros(length(data.counts)), zeros(length(data.counts))
-        for (member, rows) in zip(data.members, data.member_ranges)
-            if !isnothing(member.background)
-                _raw_counts(member.background) ||
-                    throw(ArgumentError("W-stat requires raw integer background counts"))
-                background[rows] .= member.background
-                alpha[rows] .= member.alpha
-            end
-        end
-        return _GridPoisson(data.counts, background, alpha)
-    end
-    return _has_systematics(data) || !_raw_counts(data.counts) ?
-        SF.ChiSquared() : _GridPoisson(data.counts, nothing, nothing)
+grid_statistic(data::AbstractGridDataset) =
+    _uses_cash(data) ? _grid_cash((data,)) : SF.ChiSquared()
+
+grid_statistic(first::AbstractGridDataset, second::AbstractGridDataset, rest::AbstractGridDataset...) =
+    _grid_cash((first, second, rest...))
+
+function SF.preferred_units(data::AbstractGridDataset, stat::_GridCash)
+    haskey(stat.background, data.counts) ||
+        throw(ArgumentError("register this dataset with grid_statistic before fitting"))
+    return nothing
 end
 
-function grid_statistic(data::SummedDataset)
-    return data.fractional || _has_systematics(data) ?
-        SF.ChiSquared() : _GridPoisson(data.counts, nothing, nothing)
-end
-
-"""
-    grid_statistic(joint1, joint2, rest...)
-
-Use one W-stat for a SpectralFitting problem with multiple prepared
-`JointDataset` objects. Each dataset must have raw on/off counts and select
-W-stat on its own. Each model/data pair keeps its incident grid and prepared
-likelihood bins. Bind shared source parameters in the fitting problem before
-creating its configuration.
-"""
-function grid_statistic(first::AbstractGridDataset, second::AbstractGridDataset, rest::AbstractGridDataset...)
-    by_observation = IdDict{Vector{Float64},_GridPoisson}()
-    for data in (first, second, rest...)
-        data isa JointDataset ||
-            throw(ArgumentError("multi-dataset W-stat requires prepared JointDataset inputs"))
-        haskey(by_observation, data.counts) &&
-            throw(ArgumentError("a dataset cannot be registered twice for multi-dataset W-stat"))
-        stat = grid_statistic(data)
-        stat isa _GridPoisson && !isnothing(stat.background) ||
-            throw(ArgumentError("multi-dataset W-stat requires measured backgrounds in every joint dataset"))
-        by_observation[data.counts] = stat
-    end
-    return _JointWStat(by_observation)
-end
-
-function SF.preferred_units(data::AbstractGridDataset, stat::_JointWStat)
-    member_stat = get(stat.by_observation, data.counts, nothing)
-    data isa JointDataset && !isnothing(member_stat) ||
-        throw(ArgumentError("register this joint dataset with grid_statistic before fitting"))
-    return SF.preferred_units(data, member_stat)
-end
-
-SF.preferred_units(::SF.AbstractDataset, ::_JointWStat) =
-    throw(ArgumentError("multi-dataset W-stat requires registered JointDataset inputs"))
-
-function SF.measure(stat::_JointWStat, first, second, variance)
-    # The optimizer and result APIs pass the observed vector on opposite sides.
-    left = get(stat.by_observation, first, nothing)
-    right = get(stat.by_observation, second, nothing)
-    if !isnothing(left) && !isnothing(right) && left !== right
-        throw(ArgumentError("W-stat received two different registered observation vectors"))
-    end
-    member_stat = isnothing(left) ? right : left
-    isnothing(member_stat) &&
-        throw(ArgumentError("W-stat requires a registered joint dataset's observed count vector"))
-    return SF.measure(member_stat, first, second, variance)
-end
+SF.preferred_units(::SF.AbstractDataset, ::_GridCash) =
+    throw(ArgumentError("use the Cash statistic from grid_statistic with its registered datasets"))
 
 function SF.preferred_units(data::AbstractGridDataset, stat::SF.AbstractStatistic)
     if stat isa SF.Cash
-        throw(ArgumentError("use stat=grid_statistic(data) for Poisson fits on a matched dataset"))
-    elseif stat isa _GridPoisson
-        stat.observed === data.counts ||
-            throw(ArgumentError("build the Poisson statistic from this same dataset with grid_statistic"))
+        throw(ArgumentError("use stat=grid_statistic(data) for Cash fits on a matched dataset"))
     elseif data isa JointDataset && _has_background(data)
         throw(ArgumentError("joint data with measured backgrounds require stat=grid_statistic(data)"))
     elseif data isa SummedDataset && data.fractional
@@ -118,50 +84,35 @@ function SF.preferred_units(data::AbstractGridDataset, stat::SF.AbstractStatisti
     return nothing  # The fit objective is in integrated counts.
 end
 
-function _poisson_deviance(observed, expected)
+_isis_cash_observed(observed) = observed > 0 ? observed : 1e-5
+
+function _isis_cash_deviance(observed, expected)
     isfinite(expected) && expected >= 0 || return Inf
-    iszero(observed) && return 2 * expected
-    iszero(expected) && return Inf
-    delta = expected - observed
-    if abs(delta) <= 0.5 * observed
-        relative = delta / observed
-        return 2 * observed * (relative - log1p(relative))
+    # ISIS cash.c uses 1e-5 for zero observations and DBL_MIN_10_EXP
+    # for log(expected) at zero. Negative model means are invalid.
+    counts = _isis_cash_observed(observed)
+    delta = expected - counts
+    if abs(delta) <= 0.5 * counts
+        relative = delta / counts
+        return 2 * counts * (relative - log1p(relative))
     end
-    return 2 * (delta + observed * (log(observed) - log(expected)))
+    log_expected = iszero(expected) ? -307.0 : log(expected)
+    return 2 * (delta + counts * (log(counts) - log_expected))
 end
 
-function _profile_deviance(on, source, off, alpha)
-    isfinite(source) && source >= 0 || return Inf
-    k = 1 + inv(alpha)
-    on_background = if iszero(off)
-        max(zero(source), on / k - source)
-    else
-        scaled = k * source
-        z = on + off - scaled
-        root = sqrt(z * z + 4 * off * scaled)
-        z >= 0 ? (z + root) / (2 * k) : 2 * off * source / (root - z)
+function SF.measure(stat::_GridCash, first, second, _)
+    left = get(stat.background, first, nothing)
+    right = get(stat.background, second, nothing)
+    if isnothing(left) && isnothing(right)
+        throw(ArgumentError("Cash requires a registered dataset's observed count vector"))
+    elseif !isnothing(left) && !isnothing(right) && first !== second
+        throw(ArgumentError("Cash received two different registered observation vectors"))
     end
-    return _poisson_deviance(on, source + on_background) +
-        _poisson_deviance(off, on_background / alpha)
-end
-
-function SF.measure(stat::_GridPoisson, first, second, _)
-    predicted = if first === stat.observed
-        second
-    elseif second === stat.observed
-        first
-    else
-        throw(ArgumentError("the Poisson statistic must be used with its prepared dataset"))
-    end
-    observed = stat.observed
+    observed, predicted, background = isnothing(left) ? (second, first, right) : (first, second, left)
     length(predicted) == length(observed) || throw(DimensionMismatch("predictions must match the count bins"))
     total = zero(eltype(predicted))
     for i in eachindex(observed)
-        total += if isnothing(stat.alpha) || iszero(stat.alpha[i])
-            _poisson_deviance(observed[i], predicted[i])
-        else
-            _profile_deviance(observed[i], predicted[i], stat.background[i], stat.alpha[i])
-        end
+        total += _isis_cash_deviance(observed[i], predicted[i] + background[i])
     end
     return total
 end

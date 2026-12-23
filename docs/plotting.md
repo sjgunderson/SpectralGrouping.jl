@@ -26,7 +26,7 @@ julia --project=/tmp/spectral-plot-demo docs/examples/plotting.jl /tmp/spectral-
 When working in a notebook, import the packages below. Replace the example
 observations with your loaded SpectralFitting data and use your own source
 model for `plasma`. The synthetic script uses a power law. The
-[multi-grid W-stat guide](multi-grid-wstat.md) builds the two-slice `result`
+[multi-grid Cash guide](multi-grid-cash.md) builds the two-slice `result`
 used in the HETG examples.
 
 ```julia
@@ -176,7 +176,7 @@ scaled off counts. `:include` shows the source-region counts and adds the
 scaled off counts to any model overlay. `:only` shows scaled off counts.
 Display coadding supports attached backgrounds. The fitting operation
 `combine_datasets(...; mode=:sum)` has separate restrictions and requires
-background-free raw counts. Use joint mode for native on/off W-stat.
+background-free raw counts. Use joint mode when spectra have measured backgrounds.
 
 | Combine option | Counts | Rates and rate density |
 | --- | --- | --- |
@@ -261,23 +261,17 @@ xlims!(rgs_axes.residual, 11, 25)
 | Display | Per spectrum | Per displayed group |
 | --- | ---: | ---: |
 | Hide residuals | 0 | 0 |
-| Standardized χ² residual or signed square root of Cash or W deviance | 1 | 4 |
-| Signed squared χ² residual or signed Cash or W deviance | 2 | 5 |
+| Standardized χ² residual or signed square root of Cash deviance | 1 | 4 |
+| Signed squared χ² residual or signed Cash deviance | 2 | 5 |
 | Data/model ratio | 3 | 6 |
 
-`residual_stat=:auto` recognizes the fitted statistic, including joint
-W-stat, and defaults to χ² for a current model. Use `:chi2`, `:cash`, or
-`:wstat` for an explicit diagnostic. W-stat uses the measured off counts and
-each member's scale. Residuals are computed in counts before display
-normalization. Coadded or rebinned residuals are display diagnostics.
-When display bins contain whole W-stat bins, the pooled diagnostic retains
-separate off counts for different scales. If alignment uses fractional
-overlaps and any contributing spectrum has channel-dependent scaling, each
-display bin receives the overlap-weighted fit-bin deviances. Its sign comes
-from the projected on counts minus the scaled off counts and folded source
-counts, using the fit-bin scales. The residual axis labels this as a
-rebinned diagnostic. To inspect W-stat residuals on the original likelihood
-bins, use `combine=:none, rebin=1`.
+`residual_stat=:auto` recognizes Cash and defaults to χ² for a current
+model. Use `:chi2` or `:cash` for an explicit diagnostic. Cash residuals
+compare observed counts with the folded source plus fixed scaled
+background. Residuals are computed in counts before display normalization.
+For a pooled or rebinned display, Cash is evaluated on the resulting
+observed counts and total prediction. Use `combine=:none, rebin=1`
+to inspect Cash contributions on the fit bins.
 
 ```julia
 per_order = plot_fit(result; index = 1, combine = :none, res = 1, rebin = 1,

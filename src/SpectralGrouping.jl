@@ -1,6 +1,6 @@
 module SpectralGrouping
 
-using LinearAlgebra: Symmetric, LowerTriangular, cholesky, diag, dot, issuccess, ldiv!, mul!
+using LinearAlgebra: Symmetric, LowerTriangular, cholesky, diag, issuccess, ldiv!, mul!
 using SparseArrays: SparseMatrixCSC, nonzeros, nzrange, rowvals, sparse, spdiagm, spzeros
 import SpectralFitting as SF
 import FITSIO
