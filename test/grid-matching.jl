@@ -169,7 +169,7 @@ end
     @test rebin * [2.0, 3.0] == [5]
 end
 
-@testset "Measured backgrounds and zeros in the Poisson likelihood" begin
+@testset "Fixed measured backgrounds and zeros in ISIS Cash" begin
     poisson = SF.ErrorStatistics.Poisson
     bkg = spectrum([3, 2, 1], [60, 5, 5]; exposure = 2.0, backscale = 5.0, statistics = poisson)
     on = response_dataset(
@@ -180,7 +180,7 @@ end
     match = match_dataset_grids(on)
     joint = combine_datasets(match)
     stat = grid_statistic(joint)
-    expected = 10 * log1p(0.2)
+    expected = cash_reference(0, 1.0)
     @test isapprox(SF.measure(stat, joint.counts, [5.0, 0.0], joint.variance), expected)
     @test isapprox(SF.measure(stat, [5.0, 0.0], joint.counts, joint.variance), expected)
     problem = SF.FittingProblem(GridTestSource(SF.FitParam(1.25)) => joint)
@@ -192,11 +192,38 @@ end
     empty = dataset(spectrum(1:2, [0, 3]; statistics = poisson))
     empty_joint = combine_datasets(match_dataset_grids(empty))
     empty_stat = grid_statistic(empty_joint)
-    @test SF.measure(empty_stat, empty_joint.counts, [0.0, 3.0], nothing) == 0
-    @test isinf(SF.measure(empty_stat, empty_joint.counts, [0.0, 0.0], nothing))
+    @test isapprox(SF.measure(empty_stat, empty_joint.counts, [0.0, 3.0], nothing),
+                   cash_reference(0, 0.0))
+    @test isapprox(SF.measure(empty_stat, empty_joint.counts, [0.0, 0.0], nothing),
+                   cash_reference(0, 0.0) + cash_reference(3, 0.0))
+    @test isinf(SF.measure(empty_stat, empty_joint.counts, [-1.0, 3.0], nothing))
+
+    # An empty off region contributes zero to the modeled mean, even when
+    # the source model underpredicts the observed source-region counts.
+    on_only = dataset(spectrum(1:2, [12, 3]); background = spectrum(1:2, [0, 1]))
+    joint = combine_datasets(match_dataset_grids(on_only))
+    @test isapprox(SF.measure(grid_statistic(joint), joint.counts, [1.0, 2.0], nothing),
+                   cash_reference(12, 1.0))
 end
 
-@testset "W-stat accepts count-rate roundoff and preserves measured values" begin
+@testset "Cash preserves fractional measured counts" begin
+    source = [2.25, 4.0, 0.0]
+    counts = [1.9999999999963909, 1.9999999999963909, 0.25]
+    background = spectrum(1:3, counts ./ 20; units = u"counts / s", exposure = 20.0)
+    meg = dataset(spectrum(1:3, source); background)
+    heg = dataset(spectrum(1:3, [1, 3, 2]); background = spectrum(1:3, [2, 4, 1]))
+    joint = combine_datasets(match_dataset_grids(meg, heg; reference = 1))
+    stat = grid_statistic(joint)
+    prediction = fill(2.0, 6)
+    scaled = vcat((counts ./ 20 .* 20) .* 0.5, [2, 4, 1])
+    expected = sum(cash_reference.(vcat(source, [1, 3, 2]), prediction .+ scaled))
+    @test SF.statistic_symbol(stat) == "C-stat"
+    @test stat.background[joint.counts] == scaled
+    @test isapprox(SF.measure(stat, joint.counts, prediction, nothing), expected)
+    @test isapprox(SF.measure(stat, prediction, joint.counts, nothing), expected)
+end
+
+@testset "Cash accepts count-rate roundoff and preserves measured values" begin
     function joint_with_background(source_counts, background_rates)
         background = spectrum(1:3, background_rates; units = u"counts / s", exposure = 10.0)
         meg = dataset(spectrum(1:3, source_counts); background)
@@ -209,9 +236,9 @@ end
     rates = [1.9999999999963909, 1.9999999999963909, 3.999999999996391] ./ 10
     joint = joint_with_background(source, rates)
     stat = grid_statistic(joint)
-    @test SF.statistic_symbol(stat) == "W-stat"
-    @test stat.observed[1:3] == source
-    @test stat.background[1:3] == rates .* 10
+    @test SF.statistic_symbol(stat) == "C-stat"
+    @test joint.counts[1:3] == source
+    @test stat.background[joint.counts][1:3] == rates .* 10
 
     prediction = [0.0, 1.0, 2.0, 1.0, 2.0, 3.0]
     expected = SF.measure(grid_statistic(rounded), rounded.counts, prediction, nothing)
@@ -221,6 +248,15 @@ end
 
     fractional_off = joint_with_background([0, 2, 4], [0.2, 0.225, 0.4])
     fractional_on = joint_with_background([0, 2.25, 4], [0.2, 0.2, 0.4])
-    @test_throws ArgumentError grid_statistic(fractional_off)
-    @test_throws ArgumentError grid_statistic(fractional_on)
+    @test SF.statistic_symbol(grid_statistic(fractional_off)) == "C-stat"
+    @test SF.statistic_symbol(grid_statistic(fractional_on)) == "C-stat"
+
+    raw = dataset(spectrum(1:3, source))
+    raw_joint = combine_datasets(match_dataset_grids(raw))
+    @test SF.statistic_symbol(grid_statistic(raw_joint)) == "C-stat"
+    @test raw_joint.counts == source
+    @test combine_datasets(match_dataset_grids(raw); mode = :sum).counts == [0, 2, 4]
+    fractional = dataset(spectrum(1:3, [0, 2.25, 4]))
+    @test grid_statistic(combine_datasets(match_dataset_grids(fractional))) isa SF.ChiSquared
+    @test_throws ArgumentError combine_datasets(match_dataset_grids(fractional); mode = :sum)
 end

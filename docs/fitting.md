@@ -51,17 +51,21 @@ these inputs, rebuild the dataset, any plans, and the fit problem.
 
 | Prepared input | Statistic selected by `grid_statistic` |
 | --- | --- |
-| Joint data with measured background and raw integer source and background counts | W-stat, a profiled on/off Poisson likelihood |
-| Background-free integer Poisson counts on joint bins, or an exact Poisson sum | Cash deviance |
+| Joint data with measured background | ISIS Cash with a fixed, scaled background |
+| Background-free integer Poisson counts on joint bins, or an exact Poisson sum | ISIS Cash |
 | Background-free data with systematic errors, weighted joint counts, or a fractional sum | Chi-squared |
 
-For W-stat, keep the source and measured background spectra in the fit.
-The statistic uses the raw off counts and the exposure, BACKSCAL, and
-AREASCAL ratios. The count check allows numerical roundoff near an integer,
-including roundoff from converting count rates or densities. The likelihood
-uses the original floating-point counts. For RGS with per-channel scales,
-attach them from the original PHA files before preparing the fit.
-[RGS channel scalings](rgs-channel-scalings.md)
+For Cash, keep the source-region counts and the measured background
+spectrum in the fit. SpectralGrouping scales the measured background
+using exposure, BACKSCAL, and AREASCAL and adds it to the folded source
+prediction. The Cash statistic evaluates the source-region counts against
+that total. It keeps fractional count values, including those recovered
+from a PHA rate, and uses ISIS's zero-count and zero-mean conventions.
+A negative total predicted count has infinite cost.
+For background-free data, the integer count check allows numerical
+roundoff, including from converting count rates or densities.
+For RGS with per-channel scales, attach them from the original PHA files
+before preparing the fit. [RGS channel scalings](rgs-channel-scalings.md)
 
 Start from the original source and background spectra if the background
 has already been subtracted. Joint fitting derives statistical variances
@@ -70,9 +74,9 @@ from the observed counts and ignores stored PHA statistical errors.
 Pass the selected `stat` into `fit`. For example, with OptimizationOptimJL
 installed in the analysis environment, the following runs a general
 optimizer. Use SpectralFitting's `LevenbergMarquadt()` for least squares.
-For a bounded W-stat optimizer or to share source parameters across
+For a bounded Cash optimizer or to share source parameters across
 multiple incident grids, use the multi-grid workflow.
-[Multi-grid W-stat](multi-grid-wstat.md)
+[Multi-grid Cash](multi-grid-cash.md)
 
 ```julia
 using OptimizationOptimJL: NelderMead

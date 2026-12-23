@@ -1,4 +1,4 @@
-include(joinpath(@__DIR__, "..", "docs", "examples", "bounded-wstat.jl"))
+include(joinpath(@__DIR__, "..", "docs", "examples", "bounded-cash.jl"))
 
 struct MultiGridTestSource{T} <: SF.AbstractSpectralModel{T,SF.Additive}
     K::T
@@ -31,7 +31,7 @@ function joint_orders(edges, off_counts, scales)
     return combine_datasets(match_dataset_grids(orders...))
 end
 
-@testset "Joint W-stat across independent incident grids" begin
+@testset "Joint Cash across independent incident grids" begin
     meg = joint_orders([1.0, 2, 4], ([0, 5], [2, 7]), (0.5, 0.25))
     heg = joint_orders([1.0, 1.5, 2.5, 4], ([6, 0], [9, 1]), (0.2, 0.8))
     third = joint_orders([1.0, 3, 4], ([0, 9], [3, 0], [1, 10]), (0.3, 0.1, 1.0))
@@ -42,15 +42,19 @@ end
     singles = map(joints) do data
         SF.FittingConfig(SF.FittingProblem(multi_grid_model() => data); stat = grid_statistic(data))
     end
-    @test SF.statistic_symbol(grid_statistic((meg,)...)) == "W-stat"
+    @test SF.statistic_symbol(grid_statistic((meg,)...)) == "C-stat"
     @test_throws ArgumentError grid_statistic(meg, heg, meg)
     bare = match_dataset_grids(dataset(spectrum(1:2, [12, 26])))
-    @test_throws ArgumentError grid_statistic(combine_datasets(bare), heg)
-    @test_throws ArgumentError grid_statistic(meg, combine_datasets(bare; mode = :sum))
+    for source_only in (combine_datasets(bare), combine_datasets(bare; mode = :sum))
+        @test SF.statistic_symbol(grid_statistic(source_only, heg)) == "C-stat"
+    end
+    weighted = combine_datasets(match_dataset_grids(dataset(spectrum(1:2, [12.25, 26]))))
+    @test_throws ArgumentError grid_statistic(weighted, heg)
     unsupported = SF.FittingProblem(multi_grid_model() => third)
     @test_throws ArgumentError SF.FittingConfig(unsupported; stat = grid_statistic(meg, heg))
     unknown_counts = copy(meg.counts)
     @test_throws ArgumentError SF.measure(grid_statistic(meg, heg), unknown_counts, ones(4), nothing)
+    @test_throws ArgumentError SF.measure(grid_statistic(meg, heg), meg.counts, heg.counts, nothing)
 
     for n in (2, 3)
         selected = joints[1:n]
@@ -84,18 +88,18 @@ end
             @test sum(result.stats) < total(SF.get_value.(cfg.u0))
             @test isapprox(result.stats, [subtotal(i, result.u) for i in 1:n])
         end
-        bounded = fit_bounded_wstat(cfg; maxiters = 300)
+        bounded = fit_bounded_cash(cfg; maxiters = 300)
         @test sum(bounded.stats) < total(SF.get_value.(cfg.u0))
         @test isapprox(bounded.stats, [subtotal(i, bounded.u) for i in 1:n])
         @test isapprox(sum(bounded.stats), explicit(bounded.u))
-        @test occursin("W-stat", repr(MIME"text/plain"(), bounded))
+        @test occursin("C-stat", repr(MIME"text/plain"(), bounded))
         predicted = map(copy, SF.calculate_objective!(cfg, bounded.u))
         for i in 1:n
             panel = plot_curves(bounded; index = i, kind = :counts, res = 1, rebin = 1)
             slice = plot_curves(bounded[i]; kind = :counts, res = 1)
             @test isapprox(vcat(getproperty.(panel.model, :y)...), predicted[i])
             @test map(c -> c.y, slice.model) == map(c -> c.y, panel.model)
-            @test occursin("ΔW", panel.residual_label)
+            @test occursin("ΔC", panel.residual_label)
             @test isapprox(sum(c -> sum(abs2, c.y), panel.residuals), bounded.stats[i])
         end
     end
@@ -110,11 +114,11 @@ end
         @test isapprox(total(p), sum(explicit(p)))
         @test isapprox(ForwardDiff.gradient(total, p), ForwardDiff.gradient(p -> sum(explicit(p)), p))
     end
-    bounded = fit_bounded_wstat(cfg; maxiters = 300)
+    bounded = fit_bounded_cash(cfg; maxiters = 300)
     @test isapprox(bounded.stats, explicit(bounded.u))
     @test sum(bounded.stats) < total(SF.get_value.(cfg.u0))
 
     edge_model = multi_grid_model(; norm = 0.05)
     edge_cfg = SF.FittingConfig(SF.FittingProblem(edge_model => meg); stat = grid_statistic(meg))
-    @test_throws ArgumentError fit_bounded_wstat(edge_cfg)
+    @test_throws ArgumentError fit_bounded_cash(edge_cfg)
 end

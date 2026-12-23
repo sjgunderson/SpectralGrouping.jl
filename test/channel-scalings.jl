@@ -23,7 +23,7 @@ function write_scale_pha(path, channels, counts;
     return path
 end
 
-@testset "Channel-scaled RGS counts, response, and W-stat" begin
+@testset "Channel-scaled RGS counts, response, and Cash" begin
     mktempdir() do dir
         source = write_scale_pha(joinpath(dir, "source.FTZ"), [22, 21], [20, 30];
                                  areas = [1.0, 0.5], backscales = [0.5, 0.4],
@@ -76,10 +76,10 @@ end
         @test isapprox(only(plot_curves(scaled; kind = :counts, rebin = 2).data).y, [35])
 
         stat = grid_statistic(joint)
-        wstat(p) = SF.measure(stat, joint.counts, p, joint.variance)
-        @test isapprox(wstat([15.0, 12.0]), 1.3319045383)
-        @test isapprox(SF.ForwardDiff.gradient(wstat, [15.0, 12.0]), [-0.3814771167, -0.2984378813])
-        @test isapprox(wstat([20.0, 15.0]), 0.0; atol = 1e-12)
+        cash(p) = SF.measure(stat, joint.counts, p, joint.variance)
+        @test isapprox(cash([15.0, 12.0]), cash_reference(30, 25) + cash_reference(20, 17))
+        @test isapprox(SF.ForwardDiff.gradient(cash, [15.0, 12.0]), 2 .* (1 .- [30 / 25, 20 / 17]))
+        @test isapprox(cash([20.0, 15.0]), 0.0; atol = 1e-12)
 
         model = GridTestSource(SF.FitParam(1.0))
         plan = grouping_plan(scaled, :width, 2)
@@ -99,13 +99,13 @@ end
         @test isapprox(predict_counts(combine_datasets(match_dataset_grids(grouped)), [1.0, 2.0]), [700])
         grouped_stat = grid_statistic(grouped_fitdata)
         grouped_cfg = SF.FittingConfig(SF.FittingProblem(model => grouped_fitdata); stat = grouped_stat)
-        @test isapprox(SF.measure_objective!(grouped_cfg, [0.075], 1), 0.3866405997830449)
+        @test isapprox(SF.measure_objective!(grouped_cfg, [0.075], 1), cash_reference(50, 45))
         grouped_fit = SF.finalize_result(grouped_cfg, [0.075], nothing)
-        grouped_plot = plot_curves(grouped_fit; kind = :counts, res = 2, residual_stat = :wstat)
-        @test isapprox(only(grouped_plot.residuals).y, [-only(grouped_fit.stats)])
+        grouped_plot = plot_curves(grouped_fit; kind = :counts, res = 2, residual_stat = :cash)
+        @test isapprox(only(grouped_plot.residuals).y, [only(grouped_fit.stats)])
         pooled_fit = plot_curves(grouped_fit; kind = :counts, combine = :sum, res = 5,
-                                 residual_stat = :wstat)
-        @test isapprox(only(pooled_fit.residuals).y, [-only(grouped_fit.stats)])
+                                 residual_stat = :cash)
+        @test isapprox(only(pooled_fit.residuals).y, [only(grouped_fit.stats)])
         for curves in (grouped_plot, pooled_fit, plot_curves(grouped; kind = :counts),
                        plot_curves(scaled; kind = :counts, groupings = plan))
             @test isapprox(only(curves.data).y, [35])
@@ -115,7 +115,7 @@ end
 
         cfg = SF.FittingConfig(SF.FittingProblem(model => joint); stat)
         fit = SF.finalize_result(cfg, [1.0], nothing)
-        @test isapprox(only(fit.stats), wstat([100.0, 300.0]))
+        @test isapprox(only(fit.stats), cash([100.0, 300.0]))
         for input in (scaled, match, joint, fit)
             opts = (; kind = :counts, combine = :sum, matching_coordinate = :energy,
                     model = input === fit ? nothing : model)
@@ -131,10 +131,10 @@ end
             @test isapprox(unfolded.y, [0.2, 0.05])
         end
 
-        native = plot_curves(fit; kind = :counts, res = 2, residual_stat = :wstat)
+        native = plot_curves(fit; kind = :counts, res = 2, residual_stat = :cash)
         @test isapprox(sum(abs, only(native.residuals).y), only(fit.stats))
         whole = plot_curves(fit; combine = :sum, rebin = 2, res = 4)
-        @test isapprox(only(whole.residuals).y, [-sqrt(516.1393808716676)])
+        @test isapprox(only(whole.residuals).y, [-sqrt(cash_reference(50, 415))])
         @test only(plot_curves(fit; combine = :sum, rebin = 2, res = 4,
                                residual_stat = :chi2).residuals).valid == [true]
         ratio = plot_curves(fit; combine = :sum, rebin = 2, res = 6)
@@ -145,38 +145,37 @@ end
                                        matching_coordinate = :energy).data)
         @test isapprox(fractional.y, [10, 10, 15])
         @test isapprox(Matrix(fractional.covariance), [7.75 7.75 0; 7.75 7.75 0; 0 0 22.5])
-        wstat_plot = (; combine = :exposure, residual_stat = :wstat)
+        cash_plot = (; combine = :exposure, residual_stat = :cash)
         offset_joint = combine_datasets(offset)
         fit_deviance = -only(native.residuals).y
-        wavelength_split = plot_curves(offset_joint; wstat_plot..., model, res = 4)
+        wavelength_split = plot_curves(offset_joint; cash_plot..., model, res = 4)
         @test isapprox(only(wavelength_split.residuals).y,
                        -sqrt.(fit_deviance[[1, 1, 2]] .* [2 / 3, 1 / 3, 1]))
-        split = plot_curves(offset_joint; wstat_plot..., model, res = 4,
+        split = plot_curves(offset_joint; cash_plot..., model, res = 4,
                             matching_coordinate = :energy)
         projected = fit_deviance[[1, 1, 2]] .* [0.5, 0.5, 1.0]
         @test isapprox(only(split.residuals).y, -sqrt.(projected))
         @test only(split.residuals).valid == trues(3)
-        @test split.residual_label == "Signed √ΔW (rebinned diagnostic)"
-        rebinned = plot_curves(offset; wstat_plot..., model, res = 5, rebin = 2,
+        @test split.residual_label == "Signed √ΔC (rebinned diagnostic)"
+        rebinned = plot_curves(offset; cash_plot..., model, res = 5, rebin = 2,
                               matching_coordinate = :energy)
         @test isapprox(only(rebinned.residuals).y, -fit_deviance)
 
         grouped_offset = combine_datasets(offset; groupings = (plan,))
-        grouped_split = plot_curves(grouped_offset; wstat_plot..., rebin = 1, res = 5,
+        grouped_split = plot_curves(grouped_offset; cash_plot..., rebin = 1, res = 5,
                                     matching_coordinate = :energy,
                                     model = GridTestSource(SF.FitParam(0.075)))
-        @test isapprox(only(grouped_split.residuals).y, -only(grouped_fit.stats) .* [0.25, 0.25, 0.5])
+        @test isapprox(only(grouped_split.residuals).y, only(grouped_fit.stats) .* [0.25, 0.25, 0.5])
 
         mixed_offset = match_dataset_grids(scaled, data; detector_grid = [1.0, 1.5, 2.0, 3.0, 4.0])
         mixed_joint = combine_datasets(mixed_offset)
-        mixed_split = plot_curves(mixed_joint; wstat_plot..., model, res = 5,
+        mixed_split = plot_curves(mixed_joint; cash_plot..., model, res = 5,
                                   xaxis = :wavelength, matching_coordinate = :energy)
         mixed_residual = only(mixed_split.residuals)
         @test mixed_residual.valid == [false, true, true, true]
         @test isapprox(mixed_residual.y[2:4],
-                       -[projected[3] + 459.34039959359666,
-                         projected[2] + 297.8289000146328 / 2,
-                         projected[1] + 297.8289000146328 / 2])
+                       -[cash_reference(40, 610), cash_reference(60, 360) / 2,
+                         cash_reference(60, 360) / 2])
 
         coupled = deepcopy(data)
         coupled.response = SF.ResponseMatrix(sparse([0.5 1.0; 1.0 0.25]), [22, 21],
@@ -184,7 +183,7 @@ end
         rematched = match_dataset_grids(with_channel_scalings(coupled; source, background), data)
         mixed = combine_datasets(rematched)
         @test isapprox(predict_counts(mixed, [1.0, 1.0]), [137.5, 400.0, 200.0, 300.0])
-        @test isapprox(grid_statistic(mixed).alpha, [0.1, 0.5, 0.5, 0.5])
+        @test isapprox(grid_statistic(mixed).background[mixed.counts], [10, 5, 50, 5])
         plain = joint_orders([1.0, 1.5, 3.0], ([0, 5],), (0.5,))
         multistat = grid_statistic(joint, plain, mixed)
         for input in (joint, plain, mixed)

@@ -36,8 +36,7 @@ end
         native_score = SF.measure_objective!(cfg, [2.0], 1)
         native_prediction = [14, 28, 14, 14, 84, 112, 56]
         @test predict_counts(joint, [14.0]) == native_prediction
-        expected = sum(SpectralGrouping._profile_deviance.(
-            joint.counts, native_prediction, [2, 4, 0, 2, 3, 6, 3], [fill(0.5, 4); fill(1 / 3, 3)]))
+        expected = sum(cash_reference.(joint.counts, native_prediction .+ [1, 2, 0, 1, 1, 2, 1]))
         @test isapprox(native_score, expected)
         fit = SF.finalize_result(cfg, [2.0], nothing)
 

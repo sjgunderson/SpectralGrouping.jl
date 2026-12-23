@@ -85,6 +85,6 @@ set_units!(grouped, SpectralFitting.preferred_units(grouped, stat))
 problem = FittingProblem(PowerLaw() => grouped)
 ```
 
-For W-stat with a measured background, keep raw on/off counts and prepare
-a joint dataset, including for a single observation.
+For ISIS Cash with a measured background, keep both spectra and prepare a
+joint dataset, including for a single observation.
 [Joint fitting and statistics](fitting.md#choose-the-fit-statistic)

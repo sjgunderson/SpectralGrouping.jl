@@ -75,11 +75,12 @@ end
     spectra = plot_curves(fitted; kind = :counts, res = 5, scale = 3, offset = 7)
     @test grid_model_calls[] == 1
     @test only(spectra.model).y == [22, 7]
-    @test isapprox(only(spectra.residuals).y, [0.0, -10 * log1p(0.2)])
+    @test isapprox(only(spectra.residuals).y, [0.0, -cash_reference(0, 1.0)])
     @test isnothing(only(spectra.residuals).error)
     @test SF.get_value(source.K) == 2.0
-    @test isapprox(SpectralGrouping._pooled_profile(14.0, 4.0, [4.0, 9.0], [0.5, 0.25]),
-                   2.649042167394466; atol = 1e-10)
+    included = plot_curves(fitted; kind = :counts, res = 5, background = :include)
+    @test only(included.model).y == [6, 1]
+    @test isapprox(only(included.residuals).y, only(spectra.residuals).y)
 end
 
 @testset "Response-corrected spectra" begin

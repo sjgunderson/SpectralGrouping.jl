@@ -5,7 +5,7 @@ import SpectralGrouping as SG
 using SparseArrays: sparse
 using SpectralFitting: SpectralUnits, @u_str
 
-include("bounded-wstat.jl")  # also imports SpectralFitting as SF
+include("bounded-cash.jl")  # also imports SpectralFitting as SF
 
 function observation(label, detector_edges, incident_edges, counts;
                      quality = zeros(Int, length(counts)), exposure = 10.0)
@@ -62,7 +62,7 @@ function demo(; output_dir = nothing)
     problem = SF.FittingProblem(current => meg, powerlaw() => heg)
     SF.bindall!(problem, :K)
     cfg = SF.FittingConfig(problem; stat = SG.grid_statistic(meg, heg))
-    result = fit_bounded_wstat(cfg)
+    result = fit_bounded_cash(cfg)
 
     counts = SG.plot_counts(megm1; model = current)
     rates = SG.plot_data(megm1; xaxis = :frequency, normalization = :rate,

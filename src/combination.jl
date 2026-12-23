@@ -123,8 +123,7 @@ end
 function _group_pha_scale(scale::_PHAScale, groups, rows)
     low = [minimum(scale.low[rows[i]] for i in group) for group in groups]
     high = [maximum(scale.high[rows[i]] for i in group) for group in groups]
-    # Sherpa's grouped W-stat uses the midpoint of each calibration column's
-    # extrema. Keep the extrema so a second grouping uses the native range.
+    # Use the midpoint of the native range. Retain the extrema for regrouping.
     return _PHAScale(low .+ (high .- low) ./ 2, low, high)
 end
 
@@ -137,6 +136,9 @@ function _group_pha_scalings(scalings, groups, rows)
 end
 
 _background_display(::SF.SpectralData, rows) = nothing
+
+_scaled_background_counts(counts, alpha, ::Nothing) = alpha .* counts
+_scaled_background_counts(counts, alpha, scaled::_ScaledBackground) = scaled.counts
 
 function _background_display(data::_ChannelScaledData, rows)
     display = data.background_display
@@ -173,9 +175,6 @@ function grouped_dataset(data::_ChannelScaledData, plan::GroupingPlan)
     background, display, mapped = if isnothing(off)
         nothing, nothing, nothing
     else
-        counts = _in_counts(data.spectrum, active_rows, widths)
-        _raw_counts(counts) && _raw_counts(off.counts) ||
-            throw(ArgumentError("grouping calibrated on/off data requires raw integer counts in each selected input channel"))
         background_rows = zeros(Int, length(plan.channels))
         background_rows[active_rows] = off.rows
         scalings = _group_pha_scalings(data.background_scalings, plan.groups, background_rows)

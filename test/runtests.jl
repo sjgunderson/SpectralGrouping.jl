@@ -4,6 +4,12 @@ import SpectralFitting as SF
 using SpectralGrouping
 using Test
 
+function cash_reference(observed, expected)
+    counts = observed > 0 ? observed : 1e-5
+    log_expected = expected > 0 ? log(expected) : -307.0
+    return 2 * (expected - counts + counts * (log(counts) - log_expected))
+end
+
 function spectrum(channels, counts;
                   units = u"counts", exposure = 10.0, backscale = 1.0, areascale = 1.0,
                   flags = ones(Int, length(channels)), quality = zeros(Int, length(channels)),
@@ -106,7 +112,7 @@ end
             @test grouping_plan(data, :snr, 2).groups == [1:5, 6:6]
             joint = combine_datasets(match_dataset_grids(data); groupings = (plan,))
             @test joint.variance == [1, 1, 4]
-            @test SF.statistic_symbol(grid_statistic(joint)) == "W-stat"
+            @test SF.statistic_symbol(grid_statistic(joint)) == "C-stat"
             native = plot_curves(data; kind = :counts, rebin = 2)
             @test only(native.data).covariance == [2 0 0; 0 3 0; 0 0 5]
             @test only(native.data).error == only(plot_curves(grouped; kind = :counts).data).error
@@ -137,7 +143,7 @@ end
 end
 
 include("grid-matching.jl")
-include("multi-grid-wstat.jl")
+include("multi-grid-cash.jl")
 include("fitting-bindings.jl")
 include("plotting.jl")
 include("detector-display.jl")
