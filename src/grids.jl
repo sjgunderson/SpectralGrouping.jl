@@ -47,6 +47,12 @@ function _edge_index(edges, value)
     return i
 end
 
+# OGIP edges can retain Float32 rounding after the reader widens them to Float64.
+function _response_edge_matches(rmf_edge, arf_edge, width_tolerance)
+    precision_tolerance = eps(Float32) * max(abs(rmf_edge), abs(arf_edge))
+    return abs(rmf_edge - arf_edge) <= min(precision_tolerance, width_tolerance)
+end
+
 function _incident_grid(data::_DetectorData)
     rmf = data.response
     grid = BinGrid(rmf.bins_low, rmf.bins_high)
@@ -56,8 +62,19 @@ function _incident_grid(data::_DetectorData)
     if !isnothing(arf)
         length(arf.effective_area) == length(arf.bins_low) == length(arf.bins_high) == length(grid) ||
             throw(DimensionMismatch("ARF and RMF must have the same number of incident bins"))
-        all(_roundtrip_edge.(grid.low, arf.bins_low)) && all(_roundtrip_edge.(grid.high, arf.bins_high)) ||
-            throw(ArgumentError("ARF and RMF incident-energy boundaries differ within a dataset"))
+        for i in eachindex(grid.low)
+            lo, hi = grid.low[i], grid.high[i]
+            arf_lo, arf_hi = arf.bins_low[i], arf.bins_high[i]
+            # A rounding allowance must still be small compared with a narrow RMF bin.
+            width_tolerance = 0.001 * (hi - lo)
+            if !_response_edge_matches(lo, arf_lo, width_tolerance) ||
+               !_response_edge_matches(hi, arf_hi, width_tolerance)
+                throw(ArgumentError(
+                    "ARF and RMF incident-energy boundaries differ within a dataset at bin $i " *
+                    "(ARF [$arf_lo, $arf_hi] keV, RMF [$lo, $hi] keV)",
+                ))
+            end
+        end
         all(x -> isfinite(x) && x >= 0, arf.effective_area) ||
             throw(ArgumentError("ARF effective areas must be finite and nonnegative"))
     end

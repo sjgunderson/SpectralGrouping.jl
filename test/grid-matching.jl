@@ -101,6 +101,50 @@ end
     @test_throws ArgumentError combine_datasets(gap_match)
 end
 
+@testset "FITS precision in ARF and RMF incident edges" begin
+    edges = Float64[128.28f0, 128.32f0, 128.36f0]
+    area = [2.0, 3.0]
+    arf = SF.AncillaryResponse(
+        Float64[128.28f0, prevfloat(128.32f0)],
+        Float64[nextfloat(128.32f0), 128.36f0], copy(area),
+    )
+    spec = spectrum(0:1, [4, 13]; exposure = 2.0)
+    matrix = [1.0 0.0; 0.25 1.0]
+    data = response_dataset(
+        spec, [1.0, 2.0], [2.0, 3.0], edges[1:2], edges[2:3], matrix;
+        ancillary = arf,
+    )
+
+    matched = match_dataset_grids(data)
+    @test matched.model_edges == edges
+    @test predict_counts(combine_datasets(matched), [1.0, 2.0]) == [4.0, 13.0]
+    @test arf.bins_low[2] == Float64(prevfloat(128.32f0))
+    @test arf.bins_high[1] == Float64(nextfloat(128.32f0))
+    @test arf.effective_area == area
+    @test_throws ArgumentError match_dataset_grids(data; grid = [edges[1], arf.bins_low[2], edges[3]])
+
+    shifted = deepcopy(data)
+    shifted.ancillary.bins_low .+= 0.04
+    shifted.ancillary.bins_high .+= 0.04
+    @test_throws ArgumentError match_dataset_grids(shifted)
+
+    short = deepcopy(data)
+    pop!(short.ancillary.bins_low)
+    pop!(short.ancillary.bins_high)
+    pop!(short.ancillary.effective_area)
+    @test_throws DimensionMismatch match_dataset_grids(short)
+
+    narrow_edges = [128.0, 128.0001, 128.0002]
+    narrow_arf = SF.AncillaryResponse(
+        narrow_edges[1:2], narrow_edges[2:3] .+ Float64(eps(128f0)), copy(area),
+    )
+    narrow = response_dataset(
+        spec, [1.0, 2.0], [2.0, 3.0], narrow_edges[1:2], narrow_edges[2:3], matrix;
+        ancillary = narrow_arf,
+    )
+    @test_throws ArgumentError match_dataset_grids(narrow)
+end
+
 @testset "Wavelength sums and full covariance" begin
     poisson = SF.ErrorStatistics.Poisson
     ref = response_dataset(
